@@ -41,7 +41,7 @@ public struct BlockerSnapshot {
     }
 
     public static func sample() throws -> Self {
-        guard let url = Bundle.module.url(forResource: "blockers-v1", withExtension: "json") else {
+        guard let url = Bundle.deskResources.url(forResource: "blockers-v1", withExtension: "json") else {
             throw CocoaError(.fileNoSuchFile)
         }
         return try Self(data: Data(contentsOf: url))

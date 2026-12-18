@@ -97,7 +97,7 @@ public struct ChatSample {
     private let responses: [String: Data]
 
     public static func load() throws -> Self {
-        guard let url = Bundle.module.url(forResource: "chat-v1", withExtension: "json"),
+        guard let url = Bundle.deskResources.url(forResource: "chat-v1", withExtension: "json"),
               let fixture = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
         else { throw ChatError.invalid }
         return try Self(responses: fixture.mapValues { try JSONSerialization.data(withJSONObject: $0) })

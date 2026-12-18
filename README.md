@@ -1,5 +1,33 @@
 # Synthetics Desk
 
+## Install
+
+For macOS 14 or later (Apple silicon or Intel). No Swift or Xcode needed
+to run the app.
+
+1. Download **SyntheticsDesk.zip** from [Releases](https://github.com/noteling/synthetics-desk/releases)
+   and double-click the zip. If there's no app download yet, ask your admin
+   for a build. The source code archives aren't apps.
+2. Drag **SyntheticsDesk.app** to Applications and double-click it.
+3. Desk is ad-hoc signed, not Developer ID signed or notarized. Gatekeeper
+   may block the first open because Apple can't verify the developer.
+   Only if you trust the source and your organization permits it, go to
+   **System Settings → Privacy & Security → Open Anyway** for Desk after
+   the blocked attempt, then confirm. If that's unavailable or macOS reports
+   damage or malware, stop and contact IT.
+
+Choose **Try sample** to explore offline. Live questions need a separately
+configured local Answer Desk and a pairing code; see below.
+
+**Build from source** (developers or IT with Swift 6 on macOS):
+run `./build-app.sh` from the checkout. It creates `.build/SyntheticsDesk.app`
+and `.build/SyntheticsDesk.zip`, checking the plist, both architectures,
+signature and sample data on the build Mac without opening a window.
+Use `./check-app.sh /path/to/SyntheticsDesk.app` to repeat the check.
+Pass a release version explicitly with `./build-app.sh 0.1.0`.
+
+## What Desk does
+
 A desktop app for the person who works with Synthetics employees
 ([noteling/synthetic](https://github.com/noteling/synthetic)).
 
