@@ -1,0 +1,9 @@
+[
+  {"id":"w1","author":"Alex","source":"done","text":"Report delivered"},
+  {"id":"p1","author":"Fern","source":"topic","text":"[notice] Two late submissions"},
+  {"id":"p2","author":"Fern","source":"topic","text":"[suggest] Skip a week?"},
+  {"id":"q1","author":"Alex","source":"question","text":"[suggest] Add a summary?"},
+  {"id":"q2","author":"Alex","source":"question","text":"Should we send it now?"},
+  {"id":"m1","author":"Fern","source":"message","text":"[suggest] Publish?"},
+  {"id":"m2","author":"Fern","source":"message","text":"[notice] New version"}
+]
