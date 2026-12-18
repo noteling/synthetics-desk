@@ -110,6 +110,10 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     public func open(_ item: Item) async {
         guard paired, !busy, editor == nil, item.canAnswer,
               let url = URL(string: Self.origin + "/api/v1/q/\(item.home)/\(item.ref.id)") else { return }
+        guard inbox?.containsUniqueTarget(item) == true else {
+            message = "Question changed or ambiguous. Try Refresh."
+            return
+        }
         busy = true
         defer { busy = false }
         var request = URLRequest(url: url)
@@ -122,12 +126,19 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         guard response.statusCode == 200 else {
             let failure = Reply(status: response.statusCode, body: data, submitted: Data())
             if case .unconfirmed = failure { return }
+            if failure == .refresh {
+                await refreshAfterClosure()
+                return
+            }
             if failure == .pairAgain { clear() }
             message = failure.description
             return
         }
         guard let question = try? JSONDecoder().decode(Question.self, from: data),
-              question.question_id == item.ref.id else { return }
+              question.question_id == item.ref.id,
+              [question.body, question.nonce, question.token].allSatisfy({
+                  !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+              }) else { return }
         message = nil
         editor = Editor(itemID: item.id, question: question, url: url)
     }
@@ -163,11 +174,24 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             return
         }
         let reply = Reply(status: response.statusCode, body: data, submitted: bytes)
-        if reply == .pairAgain {
+        if reply == .refresh {
+            await refreshAfterClosure()
+        } else if reply == .pairAgain {
             clear()
             message = reply.description
         } else {
             result = reply
+        }
+    }
+
+    // Called while busy: no other editor can open during the reload.
+    private func refreshAfterClosure() async {
+        editor = nil
+        result = nil
+        inbox = nil
+        await loadInbox()
+        if paired {
+            message = "Question no longer open. " + (message ?? "Inbox refreshed.")
         }
     }
 

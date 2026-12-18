@@ -7,6 +7,8 @@ import Testing
     let cookie = "desk=" + String(repeating: "0", count: 64)
     var calls = [URLRequest]()
     var loads = 0
+    var snapshot: Data
+    var inboxStatus = 200
     var status = 200
     var body: Data
     var wrongURL = false
@@ -14,6 +16,9 @@ import Testing
 
     init() throws {
         sample = try Sample.load()
+        let path = try #require(Bundle.module.url(forResource: "fixture-r1", withExtension: "json"))
+        let fixture = try JSONSerialization.jsonObject(with: Data(contentsOf: path)) as? [String: Any]
+        snapshot = try JSONSerialization.data(withJSONObject: #require(fixture?["inbox"]))
         let q = sample.question
         body = try JSONEncoder().encode(["question_id": q.question_id, "body": q.body,
                                          "nonce": q.nonce, "token": q.token])
@@ -26,8 +31,8 @@ import Testing
             var url = request.url!
             if url.path == "/api/v1/inbox" {
                 loads += 1
-                data = Data(#"{"needs_you":[],"worth_noticing":[],"blockers":[],"you_could":[]}"#.utf8)
-                code = 200
+                data = snapshot
+                code = inboxStatus
             } else if url.path != "/pair" {
                 calls.append(request)
                 if let action = during {
@@ -170,5 +175,79 @@ import Testing
                             waiting_for: nil, since: nil, wake_at: nil, on_whom: nil)
             #expect(!item.canAnswer)
         }
+    }
+}
+
+@MainActor @Test func closedDuringReviewOrSend() async throws {
+    for statusCode in [404, 409] {
+        for duringSend in [false, true] {
+            let server = try Server()
+            let desk = await server.connect()
+            let row = server.sample.inbox.needs_you[0]
+            if duringSend { await desk.open(row) }
+            server.status = statusCode
+            server.body = try JSONEncoder().encode(server.sample.error)
+            server.snapshot = Data(#"{"needs_you":[],"worth_noticing":[],"blockers":[],"you_could":[]}"#.utf8)
+            if duringSend {
+                let editor = try #require(desk.editor)
+                await desk.answer(editor, "Monday")
+                await desk.retry(editor)
+            } else {
+                await desk.open(row)
+            }
+            #expect(server.loads == 2)
+            #expect(desk.editor == nil && desk.result == nil)
+            #expect(desk.inbox?.needs_you.isEmpty == true)
+            #expect(desk.message?.contains("no longer open") == true)
+            await desk.open(row)
+            #expect(server.calls.count == (duringSend ? 2 : 1))
+        }
+    }
+}
+
+@MainActor @Test func closedRefreshFailure() async throws {
+    for code in [401, 503] {
+        let server = try Server()
+        let desk = await server.connect()
+        server.status = 404
+        server.inboxStatus = code
+        await desk.open(server.sample.inbox.needs_you[0])
+        #expect(desk.inbox == nil)
+        #expect(desk.paired == (code != 401))
+        #expect(desk.message?.contains(code == 401 ? "expired" : "refresh") == true)
+    }
+}
+
+@MainActor @Test func onlyCurrentUniqueTarget() async throws {
+    for duplicate in [true, false] {
+        let server = try Server()
+        var snapshot = try #require(JSONSerialization.jsonObject(with: server.snapshot) as? [String: Any])
+        var rows = try #require(snapshot["needs_you"] as? [[String: Any]])
+        rows[0]["home"] = "sam"
+        snapshot[duplicate ? "you_could" : "needs_you"] = rows
+        server.snapshot = try JSONSerialization.data(withJSONObject: snapshot)
+        let desk = await server.connect()
+        await desk.open(server.sample.inbox.needs_you[0])
+        #expect(server.calls.isEmpty)
+        #expect(desk.editor == nil)
+    }
+}
+
+@MainActor @Test func incompleteReview() async throws {
+    for key in ["body", "nonce", "token"] {
+        let server = try Server()
+        var detail = try JSONDecoder().decode([String: String].self, from: server.body)
+        detail[key] = "  "
+        server.body = try JSONEncoder().encode(detail)
+        let desk = await server.connect()
+        await desk.open(server.sample.inbox.needs_you[0])
+        #expect(desk.editor == nil)
+    }
+}
+
+@Test func malformedAcceptance() throws {
+    for id in [" ", "event-", "event-bad id", "question-abc"] {
+        let data = try JSONEncoder().encode(["status": "accepted", "event_id": id])
+        #expect(Reply(status: 200, body: data, submitted: Data()) == .unconfirmed(Data()))
     }
 }

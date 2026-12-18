@@ -1,12 +1,17 @@
 import Foundation
 
 public struct Inbox: Decodable {
+    // Live editors are keyed by row ID across both answerable sections.
+    func containsUniqueTarget(_ item: Item) -> Bool {
+        (needs_you + you_could).filter { $0.id == item.id } == [item]
+    }
+
     public let as_of: String?
     public let needs_you, worth_noticing, blockers, you_could: [Item]
 }
 
-public struct Item: Decodable, Identifiable {
-    public struct Reference: Decodable {
+public struct Item: Decodable, Identifiable, Equatable {
+    public struct Reference: Decodable, Equatable {
         public let kind, id: String
         public let project: String?
     }
