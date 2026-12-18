@@ -32,3 +32,17 @@ public struct Sample: Decodable {
         return try JSONDecoder().decode(Self.self, from: Data(contentsOf: url))
     }
 }
+
+extension Item {
+    public var canAnswer: Bool {
+        ref.kind == "question" && [home, ref.id].allSatisfy { part in
+            !part.isEmpty && part != "." && part != ".." &&
+            part.utf8.allSatisfy { byte in
+                switch byte {
+                case 48...57, 65...90, 97...122, 45, 46, 95, 126: true
+                default: false
+                }
+            }
+        }
+    }
+}

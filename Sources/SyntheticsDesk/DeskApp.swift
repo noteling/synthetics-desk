@@ -24,10 +24,11 @@ private struct DeskView: View {
                     Spacer()
                     Button("Close sample") { sample = nil }
                 } else if desk.paired {
-                    Label("Local inbox · Read only", systemImage: "tray")
+                    Label("Local inbox", systemImage: "tray")
                     Spacer()
                     Button("Refresh") { Task { await desk.refresh() } }
-                    Button("Disconnect") { desk.disconnect() }
+                        .disabled(desk.editor != nil)
+                    Button("Disconnect") { desk.disconnect() }.disabled(desk.editor != nil)
                 } else {
                     SecureField("One-time pairing code", text: $code)
                         .textFieldStyle(.roundedBorder)
@@ -52,7 +53,7 @@ private struct DeskView: View {
                 Text(message).foregroundStyle(.secondary).padding()
             }
             if let inbox = sample?.inbox ?? desk.inbox {
-                InboxView(inbox: inbox, sample: sample)
+                InboxView(inbox: inbox, sample: sample, desk: desk)
                     .id(sample != nil)
             } else if desk.paired || desk.busy {
                 Spacer()
@@ -68,6 +69,7 @@ private struct DeskView: View {
 private struct InboxView: View {
     let inbox: Inbox
     let sample: Sample?
+    let desk: DeskSession
 
     var body: some View {
         List {
@@ -78,7 +80,7 @@ private struct InboxView: View {
                             Text(sample.question.body)
                             AnswerField(question: sample.question)
                         } else {
-                            Text(item.title)
+                            LiveRow(item: item, desk: desk, suggestion: false)
                         }
                     }
                 }
@@ -104,8 +106,12 @@ private struct InboxView: View {
             Section("You could") {
                 ForEach(inbox.you_could) { item in
                     Entry(item: item) {
-                        Text(item.title)
-                        if sample != nil { SuggestionButtons() }
+                        if sample != nil {
+                            Text(item.title)
+                            SuggestionButtons()
+                        } else {
+                            LiveRow(item: item, desk: desk, suggestion: true)
+                        }
                     }
                 }
             }
@@ -165,5 +171,78 @@ private struct SuggestionButtons: View {
             }
         }
         .buttonStyle(.bordered)
+    }
+}
+
+private struct LiveRow: View {
+    let item: Item
+    let desk: DeskSession
+    let suggestion: Bool
+
+    var body: some View {
+        if let editor = desk.editor, editor.itemID == item.id {
+            LiveAnswer(desk: desk, editor: editor, suggestion: suggestion)
+                .id(editor.id)
+                .disabled(desk.busy)
+        } else {
+            Text(item.title)
+            if item.canAnswer {
+                Button("Review question") { Task { await desk.open(item) } }
+                    .buttonStyle(.bordered)
+                    .disabled(desk.busy || desk.editor != nil)
+            }
+        }
+    }
+}
+
+private struct LiveAnswer: View {
+    let desk: DeskSession
+    let editor: DeskSession.Editor
+    let suggestion: Bool
+    @State private var draft = ""
+
+    var body: some View {
+        Text(editor.question.body).textSelection(.enabled)
+        if let result = desk.result {
+            Text(result.description).textSelection(.enabled)
+            if case .unconfirmed(let bytes) = result {
+                if let payload = try? JSONDecoder().decode([String: String].self, from: bytes),
+                   let answer = payload["answer"] {
+                    Text(answer).textSelection(.enabled)
+                }
+                HStack {
+                    Button("Retry identical answer") { Task { await desk.retry(editor) } }
+                    Button("Discard local retry", role: .destructive) { desk.close() }
+                }
+                .buttonStyle(.bordered)
+            } else {
+                Button("Close and refresh") {
+                    desk.close()
+                    Task { await desk.refresh() }
+                }
+                .buttonStyle(.bordered)
+            }
+        } else {
+            if suggestion {
+                Text("Replies only, not approvals.").foregroundStyle(.secondary)
+            }
+            HStack {
+                if suggestion {
+                    Button("Yes") { submit("yes") }
+                    Button("No") { submit("no") }
+                } else {
+                    TextField("Your answer", text: $draft, axis: .vertical)
+                        .lineLimit(1...5)
+                    Button("Send") { submit(draft) }
+                        .disabled((try? editor.question.submission(answer: draft)) == nil)
+                }
+                Button("Cancel") { desk.close() }
+            }
+            .buttonStyle(.bordered)
+        }
+    }
+
+    private func submit(_ text: String) {
+        Task { await desk.answer(editor, text) }
     }
 }

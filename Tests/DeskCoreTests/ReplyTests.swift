@@ -20,7 +20,7 @@ struct ReplyTests {
     @Test func recovery() {
         for (status, expected): (Int, Reply) in [
             (400, .invalid), (401, .pairAgain), (403, .forbidden),
-            (404, .refresh), (409, .refresh)
+            (404, .refresh), (409, .unconfirmed(original))
         ] {
             #expect(Reply(status: status, body: Data(), submitted: original) == expected)
         }
@@ -36,5 +36,16 @@ struct ReplyTests {
                         == .unconfirmed(original))
             }
         }
+    }
+}
+
+extension ReplyTests {
+    @Test func changedTextIsNotAClosedQuestion() {
+        let changed = Data(#"{"error":"conflict"}"#.utf8)
+        let closed = Data(#"{"error":"not_open"}"#.utf8)
+        let reply = Reply(status: 409, body: changed, submitted: original)
+        #expect(reply != Reply(status: 409, body: closed, submitted: original))
+        #expect(reply != .approvalRequired)
+        #expect(Reply(status: 409, body: closed, submitted: original) == .refresh)
     }
 }
