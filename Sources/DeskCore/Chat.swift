@@ -1,0 +1,126 @@
+import Foundation
+
+public enum ChatError: Error {
+    case expired, disabled, missing, restart, unavailable, invalid
+
+    init(status: Int) {
+        self = switch status {
+        case 401: .expired
+        case 403: .disabled
+        case 404: .missing
+        case 409: .restart
+        default: .unavailable
+        }
+    }
+
+    public var description: String {
+        switch self {
+        case .expired: "Session expired. Pair again."
+        case .disabled: "Chat is disabled."
+        case .missing: "Conversation unavailable."
+        case .restart: "History changed. Reopen this list."
+        case .unavailable: "Couldn’t load chat."
+        case .invalid: "Invalid chat page."
+        }
+    }
+}
+
+public struct ChatEmployee: Decodable, Identifiable {
+    public enum Route: String, Decodable { case configured, unavailable }
+    public let id, name: String
+    public let route: Route
+}
+
+public struct ChatThread: Decodable, Identifiable {
+    public let id, channel, latest, title: String
+}
+
+public struct ChatMessage: Decodable, Identifiable {
+    public enum Direction: String, Decodable { case human, employee }
+    public enum Kind: String, Decodable { case message, question, approval, attachment }
+    public enum Receipt: String, Decodable { case accepted, pending, delivered, failed, unavailable }
+    public let id, time, text, channel: String
+    public let direction: Direction
+    public let kind: Kind
+    public let receipt: Receipt
+    public let parent: String?
+}
+
+private func valid(_ token: String) -> Bool {
+    (1...256).contains(token.utf8.count) && token.utf8.allSatisfy {
+        switch $0 {
+        case 48...57, 65...90, 97...122, 45, 95: true
+        default: false
+        }
+    }
+}
+
+public struct ChatPage<Row: Identifiable & Decodable> where Row.ID == String {
+    private struct Payload: Decodable {
+        let path: String
+        let cursor, older: String?
+        let rows: [Row]
+    }
+
+    let path: String
+    private var seen = Set<String>()
+    public private(set) var rows = [Row]()
+    public private(set) var older: String?
+
+    init(path: String, using read: (String) throws -> Data) throws {
+        self.path = path
+        try append(read(path))
+    }
+
+    public mutating func more(using read: (String) throws -> Data) throws {
+        guard let older else { return }
+        try append(read(path + "?older=" + older))
+    }
+
+    private mutating func append(_ data: Data) throws {
+        guard let page = try? JSONDecoder().decode(Payload.self, from: data),
+              page.path == path, page.cursor == older,
+              page.rows.count <= 100, page.rows.allSatisfy({ valid($0.id) }),
+              Set((rows + page.rows).map(\.id)).count == rows.count + page.rows.count
+        else { throw ChatError.invalid }
+        if let next = page.older {
+            guard valid(next), !page.rows.isEmpty, seen.insert(next).inserted else {
+                throw ChatError.invalid
+            }
+        }
+        older = page.older
+        rows += page.rows
+    }
+}
+
+public struct ChatSample {
+    private let responses: [String: Data]
+
+    public static func load() throws -> Self {
+        guard let url = Bundle.module.url(forResource: "chat-v1", withExtension: "json"),
+              let fixture = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
+        else { throw ChatError.invalid }
+        return try Self(responses: fixture.mapValues { try JSONSerialization.data(withJSONObject: $0) })
+    }
+
+    public func read(_ path: String) throws -> Data {
+        guard let data = responses[path],
+              let response = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let status = response["status"] as? Int,
+              let body = response["body"] as? [String: Any] else { throw ChatError.unavailable }
+        guard status == 200 else { throw ChatError(status: status) }
+        return try JSONSerialization.data(withJSONObject: body)
+    }
+
+    public func employees() throws -> ChatPage<ChatEmployee> {
+        try ChatPage(path: "/api/v1/chat/employees", using: read)
+    }
+
+    public func threads(_ employee: String) throws -> ChatPage<ChatThread> {
+        try ChatPage(path: "/api/v1/chat/\(employee)/threads", using: read)
+    }
+
+    public func history(_ employee: String, _ thread: String) throws -> ChatPage<ChatMessage> {
+        try ChatPage(path: "/api/v1/chat/\(employee)/threads/\(thread)", using: read)
+    }
+}

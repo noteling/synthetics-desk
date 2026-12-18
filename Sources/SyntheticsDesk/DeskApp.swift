@@ -15,6 +15,8 @@ private struct DeskView: View {
     @State private var desk = DeskSession()
     @State private var code = ""
     @State private var sample: Sample?
+    @State private var showingChat = false
+    @State private var chat: ChatSample?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -22,7 +24,10 @@ private struct DeskView: View {
                 if sample != nil {
                     Label("Sample · Replies stay here", systemImage: "wifi.slash")
                     Spacer()
-                    Button("Close sample") { sample = nil }
+                    if chat != nil {
+                        Button("Chat history") { showingChat = true }
+                    }
+                    Button("Close sample") { sample = nil; chat = nil }
                 } else if desk.paired {
                     Label("Local inbox", systemImage: "tray")
                     Spacer()
@@ -42,12 +47,25 @@ private struct DeskView: View {
                     Button("Try sample") {
                         code = ""
                         sample = try? Sample.load()
+                        chat = try? ChatSample.load()
                     }
                 }
                 if desk.busy { ProgressView().controlSize(.small) }
             }
             .disabled(desk.busy)
             .padding()
+            .sheet(isPresented: $showingChat) {
+                if let chat {
+                    VStack {
+                        HStack {
+                            Text("Sample · Read only · Newest first")
+                            Spacer()
+                            Button("Done") { showingChat = false }
+                        }.padding()
+                        ChatBrowser(sample: chat)
+                    }.frame(width: 520, height: 480)
+                }
+            }
             Divider()
             if let message = desk.message, sample == nil {
                 Text(message).foregroundStyle(.secondary).padding()
