@@ -69,7 +69,8 @@ on this Mac. Set **Port** to the port your trusted local Answer Desk uses
 (default 8766, host fixed to 127.0.0.1). Never guess a port: the service
 there receives your pairing code. Enter a fresh one-time code from
 `answer-desk pair` in the secure field and choose **Pair**. The app loads a
-snapshot automatically. If it says **Inbox unavailable**, check the server
+snapshot automatically and opens **Chat**. Choose **Admin** for the inbox,
+including tracked questions. In Admin, if it says **Inbox unavailable**, check the server
 and choose **Refresh** without pairing again. To change the port after
 pairing, disconnect first and use a fresh code. Choose **Refresh** to update it; after a failed manual refresh
 the last successful snapshot stays visible. **Disconnect** or quitting
@@ -103,7 +104,17 @@ choose **Try sample**. Chat opens on Fern’s Planning thread. Choose
 **More threads**, then reopen it to select Notes. Ash has no threads.
 Switch to **Admin** for the four lists; Chat retains the loaded conversation.
 The composer is disabled in this read-only view. This uses
-[synthetic direct history](CHAT.md) only. Paired chat and sending aren't
-implemented yet.
+[synthetic direct history](CHAT.md) only.
+
+Paired chat requires an engine with [direct chat](CHAT.md) enabled. If
+unavailable, choose **Admin** to keep using the inbox. Select an employee,
+pick a thread or choose **New**, type up to 8192 UTF-8 bytes, then **Send**.
+A message is not a tracked answer. Stored means accepted, not read.
+You can type the next message while sending and send again after acceptance. For an unconfirmed send, check history
+first; **Retry identical message** uses the original request ID. Dismiss
+does not recall a message, and sending again as new may duplicate it.
+Drafts and retries live only in memory for this pairing. The active thread
+and thread menu refresh every two seconds in foreground; changes can reset
+pagination. **Refresh** in Chat reloads employees and selects the first.
 
 License: Apache-2.0.
