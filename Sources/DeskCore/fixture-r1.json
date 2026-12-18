@@ -1,0 +1,22 @@
+{
+  "inbox": {
+    "as_of":"2026-12-01T14:00:00.000000Z",
+    "needs_you":[
+      {"id":"alex:question-11111111111111111111111111111111","employee":"Alex","home":"alex","title":"Which date should the report cover?","timestamp":"2026-12-01T13:00:00.000000Z","ref":{"kind":"question","id":"question-11111111111111111111111111111111"}}
+    ],
+    "worth_noticing":[
+      {"id":"alex:work-22222222222222222222222222222222","employee":"Alex","home":"alex","title":"Weekly report delivered","timestamp":"2026-12-01T12:00:00.000000Z","ref":{"kind":"work","id":"work-22222222222222222222222222222222","project":"reports"}},
+      {"id":"reports:pm-33333333333333333333333333333333","employee":"Alex","home":"alex","title":"Two late submissions","timestamp":null,"ref":{"kind":"notice","id":"pm-33333333333333333333333333333333","project":"reports"}}
+    ],
+    "blockers":[
+      {"id":"alex:work-44444444444444444444444444444444","employee":"Alex","home":"alex","title":"Prepare next report","timestamp":"2026-12-01T13:00:00.000000Z","ref":{"kind":"work","id":"work-44444444444444444444444444444444"},"waiting_for":"Reporting date","on_whom":["owner"],"since":null,"wake_at":null}
+    ],
+    "you_could":[
+      {"id":"alex:question-55555555555555555555555555555555","employee":"Alex","home":"alex","title":"Include a summary?","timestamp":null,"ref":{"kind":"question","id":"question-55555555555555555555555555555555"}}
+    ]
+  },
+  "question":{"question_id":"question-11111111111111111111111111111111","body":"Which date should the report cover?\nThe last issue covered Friday.","nonce":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","token":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
+  "post":{"answer":"Monday","nonce":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","token":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
+  "receipt":{"status":"accepted","event_id":"event-66666666666666666666666666666666"},
+  "error":{"error":"not_open"}
+}

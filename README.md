@@ -3,7 +3,7 @@
 A desktop app for the person who works with Synthetics employees
 ([noteling/synthetic](https://github.com/noteling/synthetic)).
 
-One window shows what your employees need from you, and lets you talk to them:
+The goal: one window that shows what your employees need from you, and lets you talk to them:
 
 - **Needs you**: questions waiting for your answer. Answer in place.
 - **Worth noticing**: finished goals, results and reports.
@@ -15,6 +15,26 @@ Messages can come from any source. The app is one more channel under the Synthet
 channel contract, so a team's own Slack, email or other connector keeps working
 next to it, and the app shows every conversation whichever connector carried it.
 
-Status: early. Nothing to install yet.
+## Run the offline inbox
+
+On macOS 14 or later with Swift 6 and Swift Testing (recent Xcode or
+Command Line Tools), run from this checkout:
+
+```sh
+swift build
+./test.sh
+swift run SyntheticsDesk
+```
+
+The app loads a bundled synthetic snapshot. Try typing an answer under
+**Needs you** or choosing **Yes** or **No** under **You could**. These
+are local sample replies, not approvals. Nothing leaves the window or
+survives quitting. An unknown wait start is shown as unknown, not inferred
+from a work update.
+
+Tests use the same r1 fixture and check the
+[Desk API](https://github.com/noteling/synthetic/blob/main/docs/answer-desk.md#native-desk-v1)
+payload and receipt handling. A receipt means received, not processed.
+Pairing, live refresh and delivery, and chat are not implemented yet.
 
 License: Apache-2.0.
