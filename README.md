@@ -57,10 +57,10 @@ swift run SyntheticsDesk
 Use `./test.sh`, not plain `swift test`: standalone Command Line Tools may
 need its extra Swift Testing framework search paths.
 
-Choose **Try sample → Worth noticing → Explore sample tags** for a separate
+Choose **Try sample → Admin → Worth noticing → Explore sample tags** for a separate
 [read-only example](TAGGING.md) of notices and optional questions.
 
-Choose **Try sample → Blockers → Explore more sample blockers** to filter
+Choose **Try sample → Admin → Blockers → Explore more sample blockers** to filter
 a separate [read-only snapshot](BLOCKERS.md) by recipient or scheduled wake.
 The paired inbox still shows the existing summary only.
 
@@ -77,7 +77,7 @@ forgets the session locally; use the engine’s `answer-desk logout-all` to
 revoke sessions server-side. Pair again after expiry. The app trusts this
 Mac’s account, keeps the cookie only in memory and follows no redirects.
 
-Without an engine, choose **Try sample** for a bundled synthetic snapshot. Try typing an answer under
+Without an engine, choose **Try sample** for a bundled synthetic snapshot. Choose **Admin** and try typing an answer under
 **Needs you** or choosing **Yes** or **No** under **You could**. These
 are local sample replies, not approvals. Nothing leaves the window or
 survives quitting. An unknown wait start is shown as unknown, not inferred
@@ -98,8 +98,11 @@ Finish or close one question before opening another or refreshing. If a
 receipt is uncertain, **Retry identical answer** resends the original bytes
 only on request. Discarding the retry does not recall a sent answer.
 Quitting or session expiry loses local drafts and retries. For read-only chat,
-choose **Try sample → Chat history**. Pick Fern, open Planning and choose
-**Show older** for the original message. Ash has no threads. This uses
+choose **Try sample**. Chat opens on Fern’s Planning thread. Choose
+**Show older** for the original message. Open the thread menu and choose
+**More threads**, then reopen it to select Notes. Ash has no threads.
+Switch to **Admin** for the four lists; Chat retains the loaded conversation.
+The composer is disabled in this read-only view. This uses
 [synthetic direct history](CHAT.md) only. Paired chat and sending aren't
 implemented yet.
 

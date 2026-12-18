@@ -24,9 +24,9 @@ enum DeskLauncher {
 struct DeskApp: App {
     var body: some Scene {
         Window("Synthetics Desk", id: "desk") {
-            DeskView().frame(minWidth: 520, minHeight: 480)
+            DeskView().frame(minWidth: 720, minHeight: 480)
         }
-        .defaultSize(width: 680, height: 760)
+        .defaultSize(width: 940, height: 760)
     }
 }
 
@@ -35,8 +35,7 @@ private struct DeskView: View {
     @State private var port = "8766"
     @State private var code = ""
     @State private var sample: Sample?
-    @State private var showingChat = false
-    @State private var chat: ChatSample?
+    @State private var chat: Conversations?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -45,7 +44,11 @@ private struct DeskView: View {
                     Label("Sample · Replies stay here", systemImage: "wifi.slash")
                     Spacer()
                     if chat != nil {
-                        Button("Chat history") { showingChat = true }
+                        Picker("Section", selection: Binding(get: { chat?.section ?? .admin },
+                                                             set: { chat?.section = $0 })) {
+                            Text("Chat").tag(DeskSection.chat)
+                            Text("Admin").tag(DeskSection.admin)
+                        }.pickerStyle(.segmented).labelsHidden().frame(width: 160)
                     }
                     Button("Close sample") { sample = nil; chat = nil }
                 } else if desk.paired {
@@ -72,31 +75,23 @@ private struct DeskView: View {
                     Button("Try sample") {
                         code = ""
                         sample = try? Sample.load()
-                        chat = try? ChatSample.load()
+                        chat = try? Conversations(sample: ChatSample.load())
                     }
                 }
                 if desk.busy { ProgressView().controlSize(.small) }
             }
             .disabled(desk.busy)
             .padding()
-            .sheet(isPresented: $showingChat) {
-                if let chat {
-                    VStack {
-                        HStack {
-                            Text("Sample · Read only · Newest first")
-                            Spacer()
-                            Button("Done") { showingChat = false }
-                        }.padding()
-                        ChatBrowser(sample: chat)
-                    }.frame(width: 520, height: 480)
-                }
-            }
             Divider()
             if let message = desk.message, sample == nil {
                 Text(message).foregroundStyle(.secondary).padding()
             }
             if let sample {
-                InboxView(inbox: sample.inbox, sample: sample, desk: desk)
+                if let model = Binding($chat), model.wrappedValue.section == .chat {
+                    ChatBrowser(chat: model)
+                } else {
+                    InboxView(inbox: sample.inbox, sample: sample, desk: desk)
+                }
             } else if let title = desk.placeholder {
                 ContentUnavailableView {
                     Label(title, systemImage: desk.paired ? "tray" : "lock")
