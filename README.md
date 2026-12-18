@@ -39,7 +39,7 @@ The paired inbox still shows the existing summary only.
 To connect, start the engine’s [Answer Desk](https://github.com/noteling/synthetic/blob/main/docs/answer-desk.md)
 on this Mac at `127.0.0.1:8766`. Enter a fresh one-time code from
 `answer-desk pair` in the secure field and choose **Pair**. The app loads a
-snapshot. Choose **Refresh** to update it; after a failed refresh
+snapshot. Choose **Refresh** to update it; after a failed manual refresh
 the last successful snapshot stays visible. **Disconnect** or quitting
 forgets the session locally; use the engine’s `answer-desk logout-all` to
 revoke sessions server-side. Pair again after expiry. The app trusts this
@@ -54,8 +54,14 @@ from a work update.
 Tests run offline with simulated responses and the r1 fixture and check the
 [Desk API](https://github.com/noteling/synthetic/blob/main/docs/answer-desk.md#native-desk-v1)
 payload and receipt handling. A receipt means received, not processed.
-Choose **Review question** to read the full current question before sending
-an answer or choosing Yes/No. Approval requests must use the web desk.
+In **Needs you**, choose **Review question** to read the full current
+question. Type your answer and choose **Send**. An accepted receipt
+confirms storage only. Choose **Close and refresh** to return to the inbox.
+If the server reports the question is no longer open during review or
+submission, Desk drops that snapshot and refreshes automatically. This
+closes the editor and discards its draft; it does not confirm your answer.
+If that reload fails, refresh manually or pair again after expiry.
+Suggestions use the same review step before Yes/No. Approval requests must use the web desk.
 Finish or close one question before opening another or refreshing. If a
 receipt is uncertain, **Retry identical answer** resends the original bytes
 only on request. Discarding the retry does not recall a sent answer.

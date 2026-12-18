@@ -41,7 +41,9 @@ public enum Reply: Equatable {
             }
         case 200:
             guard let receipt = try? JSONDecoder().decode(Receipt.self, from: body),
-                  receipt.status == "accepted", !receipt.event_id.isEmpty else {
+                  receipt.status == "accepted", receipt.event_id.hasPrefix("event-"),
+                  receipt.event_id.count > "event-".count,
+                  !receipt.event_id.contains(where: { $0.isWhitespace }) else {
                 self = .unconfirmed(submitted)
                 return
             }
