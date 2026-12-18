@@ -24,6 +24,11 @@ public struct BlockerSnapshot {
         }
     }
 
+    public init(inbox: Inbox) {
+        items = inbox.blockers
+        as_of = inbox.as_of
+    }
+
     init(data: Data) throws {
         struct Slice: Decodable {
             let as_of: String?

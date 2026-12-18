@@ -205,16 +205,9 @@ private struct InboxView: View {
                             BlockerBrowser()
                         }
                 }
-                ForEach(inbox.blockers) { item in
-                    Entry(item: item) {
-                        Text(item.title)
-                        if let reason = item.waiting_for, !reason.isEmpty {
-                            Text(reason)
-                        }
-                        let people = (item.on_whom ?? []).joined(separator: ", ")
-                        Text("Waiting on: \(people.isEmpty ? "Unknown" : people) · Since: \(item.waitStart)")
-                            .foregroundStyle(.secondary)
-                    }
+                if !inbox.blockers.isEmpty {
+                    WaitRows(snapshot: BlockerSnapshot(inbox: inbox))
+                        .id(inbox.snapshotID)
                 }
             }
             Section("You could") {
@@ -231,6 +224,29 @@ private struct InboxView: View {
             }
         }
         .listStyle(.inset)
+    }
+}
+
+private struct WaitRows: View {
+    let snapshot: BlockerSnapshot
+    @State private var filter = BlockerSnapshot.Filter.all
+
+    var body: some View {
+        WaitFilter(snapshot: snapshot, filter: $filter)
+        let rows = snapshot.rows(filter)
+        if rows.isEmpty {
+            Text("No matching waits").foregroundStyle(.secondary)
+        }
+        ForEach(rows) { item in
+            Entry(item: item) {
+                Text(item.title)
+                if let reason = item.waiting_for, !reason.isEmpty { Text(reason) }
+                let people = (item.on_whom ?? []).joined(separator: ", ")
+                Text("Waiting on: \(people.isEmpty ? "Unknown" : people) · Since: \(item.waitStart)")
+                    .foregroundStyle(.secondary)
+                if let wake = item.wake_at { Text("Scheduled wake: \(wake)") }
+            }
+        }
     }
 }
 

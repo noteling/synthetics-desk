@@ -278,3 +278,49 @@ import Testing
         }
     }
 }
+
+@MainActor @Test func rejectMalformedLists() async throws {
+    let server = try Server()
+    let original = try #require(JSONSerialization.jsonObject(with: server.snapshot) as? [String: Any])
+    let desk = await server.connect()
+    for section in ["needs_you", "you_could", "worth_noticing", "blockers"] {
+        var snapshot = original
+        let source = try #require(original[section] as? [[String: Any]])
+        for problem in ["kind", "empty", "duplicate"] {
+            var rows = source
+            switch problem {
+            case "kind": rows[0]["ref"] = ["kind": "chat", "id": "other"]
+            case "empty": rows[0]["id"] = ""
+            default: rows.append(source[0])
+            }
+            snapshot[section] = rows
+            server.snapshot = try JSONSerialization.data(withJSONObject: snapshot)
+            await desk.refresh()
+            #expect(desk.inbox == nil, "\(section) \(problem)")
+            #expect(desk.message != nil)
+        }
+    }
+}
+
+@MainActor @Test func replaceAdminSnapshot() async throws {
+    let server = try Server()
+    let desk = await server.connect()
+    let first = try #require(desk.inbox)
+    #expect(first.worth_noticing.map(\.ref.kind) == ["work", "notice"])
+    #expect(first.you_could.count == 1)
+    server.inboxStatus = 503
+    await desk.refresh()
+    #expect(desk.inbox?.blockers == first.blockers)
+    server.inboxStatus = 403
+    await desk.refresh()
+    #expect(desk.inbox == nil)
+    server.inboxStatus = 200
+    let path = try #require(Bundle.module.url(forResource: "blockers-v1", withExtension: "json"))
+    var slice = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: path)) as? [String: Any])
+    for key in ["needs_you", "you_could", "worth_noticing"] { slice[key] = [] as [String] }
+    server.snapshot = try JSONSerialization.data(withJSONObject: slice)
+    await desk.refresh()
+    let next = try #require(desk.inbox)
+    #expect(next.blockers == (try BlockerSnapshot.sample()).rows(.all))
+    #expect(next.worth_noticing.isEmpty && next.you_could.isEmpty && next.needs_you.isEmpty)
+}
