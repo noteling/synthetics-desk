@@ -113,8 +113,11 @@ private struct DeskView: View {
                     InboxView(inbox: sample.inbox, sample: sample, desk: desk)
                 }
             } else if desk.paired && section == .chat {
-                Group {
+                VStack {
                     if let model = desk.chat {
+                        if desk.chatError != nil {
+                            Text("Couldn’t refresh chat. Retrying…").font(.caption).foregroundStyle(.secondary)
+                        }
                         ChatBrowser(chat: model, desk: desk, navigate: { action in
                             Task { await desk.chatRead(action) }
                         }, admin: { section = .admin })

@@ -89,4 +89,8 @@ Never replay across pairings. Match accepted messages by returned thread
 and row ID. Human Desk history rows may also include request_id (UUID)
 for reconciliation when a receipt was lost. Poll the active thread and
 thread index every two seconds in foreground; refresh immediately after
-send. Restart pagination on change.
+send. Keep the last view during transient poll outages, not scope failures.
+Merge new rows by ID through the previous newest row, preserving older
+pages and their cursor. If four pages cannot bridge a burst, restart from
+those fresh pages rather than display a gap. A complete response replaces
+the collection. Explicit Refresh starts over.
