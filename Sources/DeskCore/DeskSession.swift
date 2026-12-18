@@ -29,7 +29,15 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
 }
 
 @MainActor @Observable public final class DeskSession {
-    private static let origin = "http://127.0.0.1:8766"
+    private var port: UInt16 = 8766
+    private var origin: String { "http://127.0.0.1:\(port)" }
+
+    public var placeholder: String? {
+        guard paired else { return busy ? "Connecting…" : "Connect to your local desk" }
+        guard let inbox else { return busy ? "Loading inbox…" : "Inbox unavailable" }
+        return message == nil && inbox.needs_you.isEmpty && inbox.worth_noticing.isEmpty &&
+            inbox.blockers.isEmpty && inbox.you_could.isEmpty ? "You’re all caught up" : nil
+    }
     private var cookie: String?
     public var paired: Bool { cookie != nil }
     public private(set) var busy = false
@@ -47,24 +55,33 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         self.send = send
     }
 
-    public func pair(_ code: String) async {
+    public func pair(_ code: String, port input: String = "8766") async {
         guard !busy, !paired, !code.isEmpty else { return }
+        guard input.utf8.allSatisfy({ (48...57).contains($0) }),
+              let number = UInt16(input), number > 0 else {
+            message = "Enter a port from 1 to 65535."
+            return
+        }
+        port = number
         busy = true
         defer { busy = false }
         message = nil
-        var request = URLRequest(url: URL(string: Self.origin + "/pair")!)
+        var request = URLRequest(url: URL(string: origin + "/pair")!)
         request.httpMethod = "POST"
-        request.setValue(Self.origin, forHTTPHeaderField: "Origin")
+        request.setValue(origin, forHTTPHeaderField: "Origin")
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         let escaped = code.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
         request.httpBody = Data("code=\(escaped)".utf8)
-        guard let (_, response) = try? await send(request),
-              response.url == request.url, response.statusCode == 303,
+        guard let (_, response) = try? await send(request) else {
+            message = "Start Answer Desk on this Mac or correct port \(port), then pair again."
+            return
+        }
+        guard response.url == request.url, response.statusCode == 303,
               let header = response.value(forHTTPHeaderField: "Set-Cookie"),
               let value = header.split(separator: ";").first,
               value.hasPrefix("desk="), value.count == 69,
               value.dropFirst(5).allSatisfy({ $0.isHexDigit && $0.isASCII }) else {
-            message = "Couldn’t pair. Check the local desk and try a fresh one-time code."
+            message = "Check the Answer Desk port and pair with a fresh one-time code."
             return
         }
         cookie = String(value)
@@ -79,7 +96,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     }
 
     private func loadInbox() async {
-        var request = URLRequest(url: URL(string: Self.origin + "/api/v1/inbox")!)
+        var request = URLRequest(url: URL(string: origin + "/api/v1/inbox")!)
         request.setValue(cookie, forHTTPHeaderField: "Cookie")
         do {
             let (data, response) = try await send(request)
@@ -93,7 +110,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             inbox = try JSONDecoder().decode(Inbox.self, from: data)
             message = nil
         } catch {
-            message = "Couldn’t refresh. Check the local desk and try again."
+            message = "Check that Answer Desk is running on port \(port), then choose Refresh."
         }
     }
 
@@ -109,7 +126,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
 
     public func open(_ item: Item) async {
         guard paired, !busy, editor == nil, item.canAnswer,
-              let url = URL(string: Self.origin + "/api/v1/q/\(item.home)/\(item.ref.id)") else { return }
+              let url = URL(string: origin + "/api/v1/q/\(item.home)/\(item.ref.id)") else { return }
         guard inbox?.containsUniqueTarget(item) == true else {
             message = "Question changed or ambiguous. Try Refresh."
             return
@@ -166,7 +183,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         var request = URLRequest(url: target.url)
         request.httpMethod = "POST"
         request.setValue(cookie, forHTTPHeaderField: "Cookie")
-        request.setValue(Self.origin, forHTTPHeaderField: "Origin")
+        request.setValue(origin, forHTTPHeaderField: "Origin")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = bytes
         guard let (data, response) = try? await send(request), response.url == target.url else {
@@ -191,7 +208,8 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         inbox = nil
         await loadInbox()
         if paired {
-            message = "Question no longer open. " + (message ?? "Inbox refreshed.")
+            message = message.map { "Question no longer open; refresh failed. " + $0 }
+                ?? "Question no longer open. Inbox refreshed."
         }
     }
 

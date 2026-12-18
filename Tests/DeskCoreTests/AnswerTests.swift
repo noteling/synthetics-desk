@@ -251,3 +251,30 @@ import Testing
         #expect(Reply(status: 200, body: data, submitted: Data()) == .unconfirmed(Data()))
     }
 }
+
+@MainActor @Test func pinPortThroughAnswer() async throws {
+    let server = try Server()
+    var calls = [URLRequest]()
+    let desk = DeskSession { request in
+        calls.append(request)
+        let path = request.url!.path
+        let data = path == "/api/v1/inbox" ? server.snapshot : server.body
+        return (data, HTTPURLResponse(url: request.url!, statusCode: path == "/pair" ? 303 : 200,
+            httpVersion: nil, headerFields: ["Set-Cookie": server.cookie])!)
+    }
+    await desk.pair("code", port: "9001")
+    #expect(desk.placeholder == nil)
+    await desk.pair("other", port: "9002")
+    await desk.refresh()
+    await desk.open(server.sample.inbox.needs_you[0])
+    let editor = try #require(desk.editor)
+    await desk.answer(editor, "yes")
+    #expect(calls.count == 5)
+    for call in calls {
+        #expect(call.url?.host == "127.0.0.1")
+        #expect(call.url?.port == 9001)
+        if call.httpMethod == "POST" {
+            #expect(call.value(forHTTPHeaderField: "Origin") == "http://127.0.0.1:9001")
+        }
+    }
+}

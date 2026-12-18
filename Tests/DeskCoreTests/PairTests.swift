@@ -112,3 +112,45 @@ private func response(_ request: URLRequest, _ status: Int, _ header: String = c
         #expect(desk.message != nil)
     }
 }
+
+@MainActor @Test func firstRunRecovery() async {
+    var count = 0
+    var session: DeskSession?
+    let desk = DeskSession { request in
+        count += 1
+        if count == 1 { return (Data(), response(request, 303)) }
+        #expect(session?.placeholder == "Loading inbox…")
+        if count == 2 { throw URLError(.timedOut) }
+        return (inbox, response(request, 200))
+    }
+    session = desk
+    #expect(desk.placeholder == "Connect to your local desk")
+    #expect(!desk.paired && desk.inbox == nil && count == 0)
+    await desk.pair("code")
+    #expect(desk.placeholder == "Inbox unavailable")
+    #expect(desk.message == "Check that Answer Desk is running on port 8766, then choose Refresh.")
+    await desk.refresh()
+    #expect(desk.placeholder == "You’re all caught up")
+    #expect(desk.message == nil)
+    desk.disconnect()
+    #expect(desk.placeholder == "Connect to your local desk")
+    session = nil
+}
+
+@MainActor @Test func portValidationAndRecovery() async {
+    var calls = [URLRequest]()
+    let desk = DeskSession { request in
+        calls.append(request)
+        throw URLError(.cannotConnectToHost)
+    }
+    for bad in ["", "-1", "0", "+1", "65536", "１２", "80@host", "81/path"] {
+        await desk.pair("code", port: bad)
+        #expect(desk.message == "Enter a port from 1 to 65535.")
+    }
+    #expect(calls.isEmpty)
+    for port in ["1", "65535"] {
+        await desk.pair("code", port: port)
+        #expect(calls.last?.url?.absoluteString == "http://127.0.0.1:" + port + "/pair")
+        #expect(desk.message == "Start Answer Desk on this Mac or correct port " + port + ", then pair again.")
+    }
+}

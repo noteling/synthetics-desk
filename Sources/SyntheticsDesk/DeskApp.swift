@@ -32,6 +32,7 @@ struct DeskApp: App {
 
 private struct DeskView: View {
     @State private var desk = DeskSession()
+    @State private var port = "8766"
     @State private var code = ""
     @State private var sample: Sample?
     @State private var showingChat = false
@@ -54,12 +55,17 @@ private struct DeskView: View {
                         .disabled(desk.editor != nil)
                     Button("Disconnect") { desk.disconnect() }.disabled(desk.editor != nil)
                 } else {
+                    Text("Port")
+                    TextField("8766", text: $port)
+                        .accessibilityLabel("Answer Desk port")
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 64)
                     SecureField("One-time pairing code", text: $code)
                         .textFieldStyle(.roundedBorder)
                     Button("Pair") {
-                        let submitted = code
+                        let submitted = code, selectedPort = port
                         code = ""
-                        Task { await desk.pair(submitted) }
+                        Task { await desk.pair(submitted, port: selectedPort) }
                     }
                     .disabled(code.isEmpty)
                     .keyboardShortcut(.defaultAction)
@@ -89,15 +95,18 @@ private struct DeskView: View {
             if let message = desk.message, sample == nil {
                 Text(message).foregroundStyle(.secondary).padding()
             }
-            if let inbox = sample?.inbox ?? desk.inbox {
-                InboxView(inbox: inbox, sample: sample, desk: desk)
-                    .id(sample != nil)
-            } else if desk.paired || desk.busy {
-                Spacer()
-            } else {
-                ContentUnavailableView("Connect to your local desk",
-                    systemImage: "lock",
-                    description: Text("Use a code from answer-desk pair on this Mac, or try the offline sample."))
+            if let sample {
+                InboxView(inbox: sample.inbox, sample: sample, desk: desk)
+            } else if let title = desk.placeholder {
+                ContentUnavailableView {
+                    Label(title, systemImage: desk.paired ? "tray" : "lock")
+                } description: {
+                    if !desk.paired && !desk.busy {
+                        Text("Use the port from answer-desk serve and a one-time code from answer-desk pair on this Mac.")
+                    }
+                }
+            } else if let inbox = desk.inbox {
+                InboxView(inbox: inbox, sample: nil, desk: desk)
             }
         }
     }
