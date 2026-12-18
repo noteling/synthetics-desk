@@ -1,3 +1,5 @@
+import Foundation
+
 public enum DeskSection { case chat, admin }
 
 public struct Conversations {
@@ -9,10 +11,21 @@ public struct Conversations {
     public private(set) var history: ChatPage<ChatMessage>?
     public var timeline: [ChatMessage] { Array((history?.rows ?? []).reversed()) }
 
-    private let sample: ChatSample
+    private let source: ChatSample?
+    private var sample: ChatSample {
+        get throws {
+            guard let source else { throw ChatError.invalid }
+            return source
+        }
+    }
+
+    private init(employees: ChatPage<ChatEmployee>) {
+        source = nil
+        self.employees = employees
+    }
 
     public init(sample: ChatSample) throws {
-        self.sample = sample
+        source = sample
         employees = try sample.employees()
         if let first = employees.rows.first { try selectEmployee(first.id) }
     }
@@ -41,7 +54,75 @@ public struct Conversations {
         history = try sample.history(employee.id, id)
     }
 
-    public mutating func moreEmployees() throws { try employees.more(using: sample.read) }
-    public mutating func moreThreads() throws { try threads?.more(using: sample.read) }
-    public mutating func moreHistory() throws { try history?.more(using: sample.read) }
+    public mutating func moreEmployees() throws { let sample = try sample; try employees.more(using: sample.read) }
+    public mutating func moreThreads() throws { let sample = try sample; try threads?.more(using: sample.read) }
+    public mutating func moreHistory() throws { let sample = try sample; try history?.more(using: sample.read) }
+}
+
+public enum ChatRead: Equatable {
+    case start, poll, employee(String), thread(String?)
+    case moreEmployees, moreThreads, moreHistory
+}
+
+extension Conversations {
+    typealias Read = @MainActor (String) async throws -> Data
+
+    @MainActor private static func first<R>(_ path: String, _ read: Read) async throws -> ChatPage<R> {
+        let data = try await read(path)
+        return try ChatPage(path: path) { _ in data }
+    }
+
+    @MainActor private static func more<R>(_ page: ChatPage<R>, _ read: Read) async throws -> ChatPage<R> {
+        guard let cursor = page.older else { return page }
+        let data = try await read(page.path + "?older=" + cursor)
+        var next = page
+        try next.more { _ in data }
+        return next
+    }
+
+    @MainActor static func load(_ action: ChatRead, from previous: Self?, using read: Read) async throws -> Self {
+        if action == .start {
+            let employees: ChatPage<ChatEmployee> = try await first("/api/v1/chat/employees", read)
+            let initial = Self(employees: employees)
+            guard let person = employees.rows.first else { return initial }
+            return try await load(.employee(person.id), from: initial, using: read)
+        }
+        guard var next = previous else { throw ChatError.invalid }
+        switch action {
+        case .employee(let id):
+            guard let person = next.employees.rows.first(where: { $0.id == id }) else { throw ChatError.invalid }
+            next.employee = person
+            next.threads = try await first("/api/v1/chat/\(id)/threads", read)
+            return try await load(.thread(next.threads?.rows.first?.id), from: next, using: read)
+        case .thread(let id):
+            next.thread = nil
+            next.history = nil
+            if let id {
+                guard let index = next.threads, let row = index.rows.first(where: { $0.id == id })
+                else { throw ChatError.invalid }
+                next.thread = row
+                next.history = try await first(index.path + "/" + id, read)
+            }
+        case .poll:
+            if var index = next.threads {
+                index.refresh(try await first(index.path, read))
+                next.threads = index
+                if let updated = index.rows.first(where: { $0.id == next.thread?.id }) {
+                    next.thread = updated
+                }
+            }
+            if var history = next.history {
+                history.refresh(try await first(history.path, read))
+                next.history = history
+            }
+        case .moreEmployees:
+            next.employees = try await more(next.employees, read)
+        case .moreThreads:
+            if let page = next.threads { next.threads = try await more(page, read) }
+        case .moreHistory:
+            if let page = next.history { next.history = try await more(page, read) }
+        case .start: throw ChatError.invalid
+        }
+        return next
+    }
 }

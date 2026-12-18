@@ -41,7 +41,12 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     public private(set) var outgoing: ChatSubmission?
     private var cookie: String?
     public var paired: Bool { cookie != nil }
-    public private(set) var busy = false
+    public private(set) var busy = false {
+        didSet { if busy { readID = nil } }
+    }
+    private var readID: UUID?
+    public private(set) var chat: Conversations?
+    public private(set) var chatError: ChatError?
     public private(set) var inbox: Inbox?
     public private(set) var message: String?
 
@@ -214,6 +219,41 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         }
     }
 
+    // Navigation can displace a poll, never vice versa. Exclusive operations
+    // invalidate reads before suspension, including inbox and answer requests.
+    public func chatRead(_ action: ChatRead) async {
+        guard paired, !busy, action == .start || chat != nil else { return }
+        if action == .poll && readID != nil { return }
+        let id = UUID()
+        readID = id
+        defer { if readID == id { readID = nil } }
+        do {
+            let updated = try await Conversations.load(action, from: chat) { path in
+                guard self.readID == id else { throw CancellationError() }
+                var request = URLRequest(url: URL(string: self.origin + path)!)
+                request.setValue(self.cookie, forHTTPHeaderField: "Cookie")
+                let (data, response) = try await self.send(request)
+                guard self.readID == id else { throw CancellationError() }
+                guard response.url == request.url else { throw ChatError.invalid }
+                guard response.statusCode == 200 else { throw ChatError(status: response.statusCode) }
+                return data
+            }
+            guard readID == id else { return }
+            chat = updated
+            chatError = nil
+        } catch {
+            guard readID == id else { return }
+            let failure = error as? ChatError ?? .unavailable
+            if failure == .expired {
+                clear()
+                message = failure.description
+            } else {
+                chat = nil
+                chatError = failure
+            }
+        }
+    }
+
     public func disconnect() {
         guard !busy else { return }
         clear()
@@ -226,6 +266,9 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         cookie = nil
         inbox = nil
         message = nil
+        readID = nil
+        chat = nil
+        chatError = nil
     }
 }
 
