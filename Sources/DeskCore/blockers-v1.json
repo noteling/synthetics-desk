@@ -1,0 +1,8 @@
+{
+  "as_of":"2026-12-01T14:00:00Z",
+  "blockers":[
+    {"id":"fern:work-a","employee":"Fern","home":"fern","title":"Publish the schedule","timestamp":"2026-12-01T13:00:00Z","ref":{"kind":"work","id":"work-a","project":"planning"},"waiting_for":"Confirm the dates","on_whom":["Ash","Lee"],"since":null,"wake_at":"2026-12-02T09:00:00Z"},
+    {"id":"ash:work-b","employee":"Ash","home":"ash","title":"Check the export","timestamp":null,"ref":{"kind":"work","id":"work-b"},"waiting_for":"Nightly batch","on_whom":[],"since":null,"wake_at":"2026-12-02T08:00:00Z"},
+    {"id":"fern:work-c","employee":"Fern","home":"fern","title":"Review layout","timestamp":null,"ref":{"kind":"work","id":"work-c"},"waiting_for":null,"on_whom":["Lee"],"since":null,"wake_at":null}
+  ]
+}
