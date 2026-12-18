@@ -65,9 +65,13 @@ a separate [read-only snapshot](BLOCKERS.md) by recipient or scheduled wake.
 The paired inbox still shows the existing summary only.
 
 To connect, start the engine’s [Answer Desk](https://github.com/noteling/synthetic/blob/main/docs/answer-desk.md)
-on this Mac at `127.0.0.1:8766`. Enter a fresh one-time code from
+on this Mac. Set **Port** to the port your trusted local Answer Desk uses
+(default 8766, host fixed to 127.0.0.1). Never guess a port: the service
+there receives your pairing code. Enter a fresh one-time code from
 `answer-desk pair` in the secure field and choose **Pair**. The app loads a
-snapshot. Choose **Refresh** to update it; after a failed manual refresh
+snapshot automatically. If it says **Inbox unavailable**, check the server
+and choose **Refresh** without pairing again. To change the port after
+pairing, disconnect first and use a fresh code. Choose **Refresh** to update it; after a failed manual refresh
 the last successful snapshot stays visible. **Disconnect** or quitting
 forgets the session locally; use the engine’s `answer-desk logout-all` to
 revoke sessions server-side. Pair again after expiry. The app trusts this
