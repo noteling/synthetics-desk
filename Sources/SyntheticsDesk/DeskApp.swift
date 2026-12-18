@@ -89,6 +89,8 @@ private struct InboxView: View {
     let sample: Sample?
     let desk: DeskSession
 
+    @State private var showingBlockers = false
+
     var body: some View {
         List {
             Section("Needs you") {
@@ -109,6 +111,12 @@ private struct InboxView: View {
                 }
             }
             Section("Blockers") {
+                if sample != nil {
+                    Button("Explore more sample blockers") { showingBlockers = true }
+                        .sheet(isPresented: $showingBlockers) {
+                            BlockerBrowser()
+                        }
+                }
                 ForEach(inbox.blockers) { item in
                     Entry(item: item) {
                         Text(item.title)

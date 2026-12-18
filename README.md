@@ -26,6 +26,13 @@ swift build
 swift run SyntheticsDesk
 ```
 
+Use `./test.sh`, not plain `swift test`: standalone Command Line Tools may
+need its extra Swift Testing framework search paths.
+
+Choose **Try sample → Blockers → Explore more sample blockers** to filter
+a separate [read-only snapshot](BLOCKERS.md) by recipient or scheduled wake.
+The paired inbox still shows the existing summary only.
+
 To connect, start the engine’s [Answer Desk](https://github.com/noteling/synthetic/blob/main/docs/answer-desk.md)
 on this Mac at `127.0.0.1:8766`. Enter a fresh one-time code from
 `answer-desk pair` in the secure field and choose **Pair**. The app loads a
