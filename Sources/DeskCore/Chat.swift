@@ -64,14 +64,17 @@ public struct ChatPage<Row: Identifiable & Decodable> where Row.ID == String {
     }
 
     let path: String
-    private var firstCount = 0
-    private var hadOlder = false
+    // IDs in the original cursor chain, excluding rows promoted by a poll.
+    private var snapshotIDs = Set<String>()
 
-    // Tokens can rotate even when visible results are unchanged.
-    mutating func refresh(_ page: Self) where Row: Equatable {
-        if !rows.prefix(firstCount).elementsEqual(page.rows) || hadOlder != page.hadOlder {
+    mutating func refresh(_ page: Self) {
+        // A complete result is authoritative, including an empty collection.
+        guard page.older != nil, !rows.isEmpty else {
             self = page
+            return
         }
+        let fresh = Set(page.rows.map(\.id))
+        rows = page.rows + rows.filter { !fresh.contains($0.id) }
     }
 
     private var seen = Set<String>()
@@ -81,8 +84,6 @@ public struct ChatPage<Row: Identifiable & Decodable> where Row.ID == String {
     init(path: String, using read: (String) throws -> Data) throws {
         self.path = path
         try append(read(path))
-        firstCount = rows.count
-        hadOlder = older != nil
     }
 
     public mutating func more(using read: (String) throws -> Data) throws {
@@ -94,7 +95,8 @@ public struct ChatPage<Row: Identifiable & Decodable> where Row.ID == String {
         guard let page = try? JSONDecoder().decode(Payload.self, from: data),
               page.path == path, page.cursor == older,
               page.rows.count <= 100, page.rows.allSatisfy({ valid($0.id) }),
-              Set((rows + page.rows).map(\.id)).count == rows.count + page.rows.count
+              Set(page.rows.map(\.id)).count == page.rows.count,
+              snapshotIDs.isDisjoint(with: page.rows.map(\.id))
         else { throw ChatError.invalid }
         if let next = page.older {
             guard valid(next), !page.rows.isEmpty, seen.insert(next).inserted else {
@@ -102,7 +104,10 @@ public struct ChatPage<Row: Identifiable & Decodable> where Row.ID == String {
             }
         }
         older = page.older
-        rows += page.rows
+        // An older thread can become active before we reach its old position.
+        let visible = Set(rows.map(\.id))
+        snapshotIDs.formUnion(page.rows.map(\.id))
+        rows += page.rows.filter { !visible.contains($0.id) }
     }
 }
 

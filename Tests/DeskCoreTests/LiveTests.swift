@@ -58,7 +58,8 @@ import Testing
     #expect(desk.chat?.timeline.map(\.id) == ["a","b"])
     server.change = true
     await desk.chatRead(.poll)
-    #expect(desk.chat?.timeline.map(\.text) == ["Would Friday work?"])
+    #expect(desk.chat?.timeline.map(\.text) == ["Which day?", "Would Friday work?"])
+    #expect(desk.chat?.history?.older == nil)
     await desk.chatRead(.thread("mail7"))
     #expect(desk.chat?.timeline.first?.id == "c")
     await desk.chatRead(.thread(nil))
@@ -81,7 +82,7 @@ import Testing
         #expect(desk.chat != nil && desk.chatError == nil)
         server.status = code
         await desk.chatRead(.poll)
-        #expect(desk.chat == nil)
+        #expect((desk.chat != nil) == (code == 503))
         #expect(desk.paired == (code != 401))
         if code == 401 { #expect(desk.inbox == nil) }
         else { #expect(desk.chatError == (code == -1 ? .invalid : ChatError(status: code))) }
@@ -249,4 +250,94 @@ import Testing
     #expect(server.paths == ["/api/v1/chat/fern/threads","/api/v1/chat/fern/threads/slack7"])
     #expect(desk.outgoing?.id == sent.id)
     #expect(desk.outgoing?.state == .accepted(thread: "slack7", id: "a"))
+}
+
+@MainActor @Test func pollRecovery() async {
+    let server = Backend(), desk = server.desk
+    await desk.pair("test", port: "9898")
+    await desk.chatRead(.start)
+    await desk.chatRead(.moreHistory)
+    server.status = 503
+    await desk.chatRead(.poll)
+    #expect(desk.chat?.timeline.map(\.id) == ["a","b"])
+    #expect(desk.chatError == .unavailable)
+    server.status = 200
+    await desk.chatRead(.poll)
+    #expect(desk.chatError == nil)
+    server.status = 503
+    await desk.chatRead(.employee("ash"))
+    #expect(desk.chat == nil)
+}
+
+@MainActor @Test func pollPromotion() async throws {
+    let sample = try ChatSample.load()
+    let start = try await Conversations.load(.start, from: nil) { try sample.read($0) }
+    let next = try await Conversations.load(.poll, from: start) { path in
+        let data = try sample.read(path)
+        if path.hasSuffix("/threads") {
+            var json = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+            var rows = json["rows"] as! [[String: Any]]
+            rows.insert(rows[0], at: 0)
+            rows[0]["id"] = "mail7"
+            rows[0]["title"] = "Promoted"
+            json["rows"] = rows
+            json["older"] = "rotated"
+            return try JSONSerialization.data(withJSONObject: json)
+        }
+        return data
+    }
+    #expect(next.threads?.rows.map(\.id) == ["mail7","slack7"])
+    #expect(next.threads?.older == "t1")
+    let more = try await Conversations.load(.moreThreads, from: next) { try sample.read($0) }
+    #expect(more.threads?.rows.map(\.title) == ["Promoted","Planning"])
+    #expect(more.threads?.older == nil)
+}
+
+@MainActor @Test func pollBridge() async throws {
+    let sample = try ChatSample.load()
+    let start = try await Conversations.load(.start, from: nil) { try sample.read($0) }
+    let next = try await Conversations.load(.poll, from: start) { path in
+        if path.hasSuffix("/slack7") || path.hasSuffix("?older=bridge") {
+            let data = try sample.read("/api/v1/chat/fern/threads/slack7")
+            var json = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+            var rows = json["rows"] as! [[String: Any]]
+            if path.hasSuffix("/slack7") {
+                rows[0]["id"] = "new"
+                json["older"] = "bridge"
+            } else {
+                json["cursor"] = "bridge"
+                json["older"] = "rotated"
+                rows[0]["text"] = "updated"
+            }
+            json["rows"] = rows
+            return try JSONSerialization.data(withJSONObject: json)
+        }
+        return try sample.read(path)
+    }
+    #expect(next.history?.older == "h1")
+    #expect(next.timeline.map(\.id) == ["b","new"])
+    #expect(next.timeline.first?.text == "updated")
+    let more = try await Conversations.load(.moreHistory, from: next) { try sample.read($0) }
+    #expect(more.timeline.map(\.id) == ["a","b","new"])
+}
+
+@MainActor @Test func pollLargeGap() async throws {
+    let sample = try ChatSample.load()
+    let start = try await Conversations.load(.start, from: nil) { try sample.read($0) }
+    var count = 0
+    let next = try await Conversations.load(.poll, from: start) { path in
+        if !path.contains("/slack7") { return try sample.read(path) }
+        let data = try sample.read("/api/v1/chat/fern/threads/slack7")
+        var json = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        var rows = json["rows"] as! [[String: Any]]
+        if count > 0 { json["cursor"] = "p\(count)" }
+        count += 1
+        guard count <= 4 else { throw ChatError.invalid }
+        rows[0]["id"] = "m\(count)"
+        json["rows"] = rows
+        json["older"] = "p\(count)"
+        return try JSONSerialization.data(withJSONObject: json)
+    }
+    #expect(next.timeline.map(\.id) == ["m4","m3","m2","m1"])
+    #expect(next.history?.older == "p4")
 }

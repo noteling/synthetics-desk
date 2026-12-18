@@ -255,7 +255,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
                 clear()
                 message = failure.description
             } else {
-                chat = nil
+                if action != .poll || failure != .unavailable { chat = nil }
                 chatError = failure
             }
         }

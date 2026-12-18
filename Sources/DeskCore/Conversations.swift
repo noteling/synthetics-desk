@@ -80,6 +80,22 @@ extension Conversations {
         return next
     }
 
+    @MainActor private static func refreshed<R>(_ current: ChatPage<R>, _ read: Read) async throws -> ChatPage<R> {
+        var fresh: ChatPage<R> = try await first(current.path, read)
+        // After a burst, bridge to the old newest row rather than silently
+        // skipping messages. Bound background work; restart on a large gap.
+        if let anchor = current.rows.first?.id {
+            for _ in 0..<3 {
+                guard fresh.older != nil, !fresh.rows.contains(where: { $0.id == anchor }) else { break }
+                fresh = try await more(fresh, read)
+            }
+            if !fresh.rows.contains(where: { $0.id == anchor }) { return fresh }
+        }
+        var result = current
+        result.refresh(fresh)
+        return result
+    }
+
     @MainActor static func load(_ action: ChatRead, from previous: Self?, using read: Read) async throws -> Self {
         if action == .start {
             let employees: ChatPage<ChatEmployee> = try await first("/api/v1/chat/employees", read)
@@ -104,16 +120,15 @@ extension Conversations {
                 next.history = try await first(index.path + "/" + id, read)
             }
         case .poll:
-            if var index = next.threads {
-                index.refresh(try await first(index.path, read))
+            if let previous = next.threads {
+                let index = try await refreshed(previous, read)
                 next.threads = index
                 if let updated = index.rows.first(where: { $0.id == next.thread?.id }) {
                     next.thread = updated
                 }
             }
-            if var history = next.history {
-                history.refresh(try await first(history.path, read))
-                next.history = history
+            if let history = next.history {
+                next.history = try await refreshed(history, read)
             }
         case .moreEmployees:
             next.employees = try await more(next.employees, read)
