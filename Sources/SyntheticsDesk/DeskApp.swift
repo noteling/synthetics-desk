@@ -2,6 +2,25 @@ import SwiftUI
 import DeskCore
 
 @main
+enum DeskLauncher {
+    @MainActor static func main() {
+        guard CommandLine.arguments.dropFirst() == ["--check-bundle"] else {
+            DeskApp.main()
+            return
+        }
+        do {
+            _ = try Sample.load()
+            _ = try ChatSample.load()
+            _ = try BlockerSnapshot.sample()
+            _ = try TaggedFeed.load()
+            print("Desk samples OK")
+        } catch {
+            print("Desk samples unavailable")
+            exit(1)
+        }
+    }
+}
+
 struct DeskApp: App {
     var body: some Scene {
         Window("Synthetics Desk", id: "desk") {

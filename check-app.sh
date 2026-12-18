@@ -1,0 +1,26 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+app=${1:-.build/SyntheticsDesk.app}
+plist="$app/Contents/Info.plist"
+bin="$app/Contents/MacOS/SyntheticsDesk"
+plutil -lint "$plist"
+expect() {
+    [[ $(plutil -extract "$1" raw -expect string -o - "$plist") == "$2" ]] ||
+        { echo "Invalid $1" >&2; exit 1; }
+}
+expect CFBundleExecutable SyntheticsDesk
+expect CFBundleIdentifier org.noteling.SyntheticsDesk
+expect CFBundlePackageType APPL
+expect LSMinimumSystemVersion 14.0
+for key in CFBundleShortVersionString CFBundleVersion; do
+    version=$(plutil -extract "$key" raw -expect string -o - "$plist")
+    [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+done
+lipo "$bin" -verify_arch arm64 x86_64
+codesign --verify --strict --all-architectures --verbose "$app"
+signature=$(codesign -dv "$app" 2>&1)
+[[ $signature == *Signature=adhoc* ]] || exit 1
+result=$("$bin" --check-bundle)
+[[ $result == "Desk samples OK" ]] || exit 1
+echo "$bin: $result"

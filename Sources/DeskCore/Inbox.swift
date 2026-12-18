@@ -31,7 +31,7 @@ public struct Sample: Decodable {
     let post, receipt, error: [String: String]
 
     public static func load() throws -> Sample {
-        guard let url = Bundle.module.url(forResource: "fixture-r1", withExtension: "json") else {
+        guard let url = Bundle.deskResources.url(forResource: "fixture-r1", withExtension: "json") else {
             throw CocoaError(.fileNoSuchFile)
         }
         return try JSONDecoder().decode(Self.self, from: Data(contentsOf: url))

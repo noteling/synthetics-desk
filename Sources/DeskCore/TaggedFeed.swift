@@ -44,7 +44,7 @@ public struct TaggedFeed {
     }
 
     public static func load() throws -> Self {
-        guard let url = Bundle.module.url(forResource: "tags", withExtension: "json") else {
+        guard let url = Bundle.deskResources.url(forResource: "tags", withExtension: "json") else {
             throw CocoaError(.fileNoSuchFile)
         }
         return Self(entries: try JSONDecoder().decode([Entry].self, from: Data(contentsOf: url)))
