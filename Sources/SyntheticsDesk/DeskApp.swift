@@ -33,6 +33,7 @@ struct DeskApp: App {
 private struct DeskView: View {
     @State private var desk = DeskSession()
     @State private var port = "8766"
+    @FocusState private var enteringCode: Bool
     @State private var code = ""
     @State private var sample: Sample?
     @State private var chat: Conversations?
@@ -61,7 +62,7 @@ private struct DeskView: View {
                         Text("Chat").tag(DeskSection.chat)
                         Text("Admin").tag(DeskSection.admin)
                     }.pickerStyle(.segmented).labelsHidden().frame(width: 160)
-                    .disabled(desk.editor != nil)
+                    .disabled(desk.editor != nil || (desk.chat == nil && desk.chatError == nil))
                     Button("Refresh") {
                         Task {
                             if section == .chat { await desk.chatRead(.start) }
@@ -71,20 +72,21 @@ private struct DeskView: View {
                         .disabled(desk.editor != nil)
                     Button("Disconnect") { desk.disconnect() }.disabled(desk.editor != nil)
                 } else {
+                    SecureField("One-time pairing code", text: $code)
+                        .textFieldStyle(.roundedBorder)
+                        .focused($enteringCode)
+                        .defaultFocus($enteringCode, true)
                     Text("Port")
                     TextField("8766", text: $port)
                         .accessibilityLabel("Answer Desk port")
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 64)
-                    SecureField("One-time pairing code", text: $code)
-                        .textFieldStyle(.roundedBorder)
                     Button("Pair") {
                         let submitted = code, selectedPort = port
                         code = ""
                         section = .chat
                         Task {
-                            await desk.pair(submitted, port: selectedPort)
-                            await desk.chatRead(.start)
+                            await desk.openChat(submitted, port: selectedPort)
                         }
                     }
                     .disabled(code.isEmpty)
@@ -143,11 +145,16 @@ private struct DeskView: View {
                     Label(title, systemImage: desk.paired ? "tray" : "lock")
                 } description: {
                     if !desk.paired && !desk.busy {
-                        Text("Use the port from answer-desk serve and a one-time code from answer-desk pair on this Mac.")
+                        Text("Check the port matches your trusted Answer Desk on this Mac. Paste your one-time code from answer-desk pair within five minutes and press Return to open chat.")
                     }
                 }
             } else if let inbox = desk.inbox {
                 InboxView(inbox: inbox, sample: nil, desk: desk)
+            }
+        }
+        .onChange(of: section) { _, selected in
+            if selected == .admin, desk.paired, desk.inbox == nil {
+                Task { await desk.refresh() }
             }
         }
     }

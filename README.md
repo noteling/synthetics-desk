@@ -1,5 +1,19 @@
 # Synthetics Desk
 
+## Start chatting on a prepared Mac
+
+Double-click **SyntheticsDesk.app**. Check that **Port** matches your
+trusted Answer Desk (normally 8766). Paste the one-time code in the secure
+field within five minutes and press **Return**. Pick an employee, choose
+**New** or an existing thread, type a message and choose **Send**. Leave
+the conversation open in front to see replies.
+
+The app doesn't start a server or issue codes. The owner needs to set up
+[Answer Desk](https://github.com/noteling/synthetic/blob/main/docs/answer-desk.md)
+with direct chat first, then run `answer-desk pair` in their own terminal
+(with `--human ID` for multiple owners). Keep the code private. Quitting
+requires a fresh code next time.
+
 ## Install
 
 For macOS 14 or later (Apple silicon or Intel). No Swift or Xcode needed
@@ -70,8 +84,7 @@ To connect, start the engine’s [Answer Desk](https://github.com/noteling/synth
 on this Mac. Set **Port** to the port your trusted local Answer Desk uses
 (default 8766, host fixed to 127.0.0.1). Never guess a port: the service
 there receives your pairing code. Enter a fresh one-time code from
-`answer-desk pair` in the secure field and choose **Pair**. The app loads a
-snapshot automatically and opens **Chat**. Choose **Admin** for the inbox,
+`answer-desk pair` in the secure field and choose **Pair**. The app opens **Chat** directly. Choose **Admin** to load the inbox,
 including tracked questions. In Admin, if it says **Inbox unavailable**, check the server
 and choose **Refresh** without pairing again. To change the port after
 pairing, disconnect first and use a fresh code. Choose **Refresh** to update it; on a temporary outage

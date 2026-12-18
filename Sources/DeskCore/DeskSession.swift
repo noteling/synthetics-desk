@@ -64,7 +64,19 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         self.send = send
     }
 
-    public func pair(_ code: String, port input: String = "8766") async {
+    public func openChat(_ code: String, port: String) async {
+        guard !busy, !paired else { return }
+        await connect(code, port: port)
+        await chatRead(.start)
+    }
+
+    public func pair(_ code: String, port: String = "8766") async {
+        guard !busy, !paired else { return }
+        await connect(code, port: port)
+        await refresh()
+    }
+
+    private func connect(_ code: String, port input: String) async {
         guard !busy, !paired, !code.isEmpty else { return }
         guard input.utf8.allSatisfy({ (48...57).contains($0) }),
               let number = UInt16(input), number > 0 else {
@@ -94,7 +106,6 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             return
         }
         cookie = String(value)
-        await loadInbox()
     }
 
     public func refresh() async {
