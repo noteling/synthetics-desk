@@ -29,6 +29,9 @@ swift run SyntheticsDesk
 Use `./test.sh`, not plain `swift test`: standalone Command Line Tools may
 need its extra Swift Testing framework search paths.
 
+Choose **Try sample → Worth noticing → Explore sample tags** for a separate
+[read-only example](TAGGING.md) of notices and optional questions.
+
 Choose **Try sample → Blockers → Explore more sample blockers** to filter
 a separate [read-only snapshot](BLOCKERS.md) by recipient or scheduled wake.
 The paired inbox still shows the existing summary only.

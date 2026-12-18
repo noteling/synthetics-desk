@@ -89,6 +89,7 @@ private struct InboxView: View {
     let sample: Sample?
     let desk: DeskSession
 
+    @State private var showingTags = false
     @State private var showingBlockers = false
 
     var body: some View {
@@ -106,6 +107,10 @@ private struct InboxView: View {
                 }
             }
             Section("Worth noticing") {
+                if sample != nil {
+                    Button("Explore sample tags") { showingTags = true }
+                        .sheet(isPresented: $showingTags) { TagBrowser() }
+                }
                 ForEach(inbox.worth_noticing) { item in
                     Entry(item: item) { Text(item.title) }
                 }
