@@ -15,7 +15,7 @@ Messages can come from any source. The app is one more channel under the Synthet
 channel contract, so a team's own Slack, email or other connector keeps working
 next to it, and the app shows every conversation whichever connector carried it.
 
-## Run the offline inbox
+## Run the inbox
 
 On macOS 14 or later with Swift 6 and Swift Testing (recent Xcode or
 Command Line Tools), run from this checkout:
@@ -26,15 +26,24 @@ swift build
 swift run SyntheticsDesk
 ```
 
-The app loads a bundled synthetic snapshot. Try typing an answer under
+To connect, start the engine’s [Answer Desk](https://github.com/noteling/synthetic/blob/main/docs/answer-desk.md)
+on this Mac at `127.0.0.1:8766`. Enter a fresh one-time code from
+`answer-desk pair` in the secure field and choose **Pair**. The app loads a
+read-only snapshot. Choose **Refresh** to update it; after a failed refresh
+the last successful snapshot stays visible. **Disconnect** or quitting
+forgets the session locally; use the engine’s `answer-desk logout-all` to
+revoke sessions server-side. Pair again after expiry. The app trusts this
+Mac’s account, keeps the cookie only in memory and follows no redirects.
+
+Without an engine, choose **Try sample** for a bundled synthetic snapshot. Try typing an answer under
 **Needs you** or choosing **Yes** or **No** under **You could**. These
 are local sample replies, not approvals. Nothing leaves the window or
 survives quitting. An unknown wait start is shown as unknown, not inferred
 from a work update.
 
-Tests use the same r1 fixture and check the
+Tests run offline with simulated responses and the r1 fixture and check the
 [Desk API](https://github.com/noteling/synthetic/blob/main/docs/answer-desk.md#native-desk-v1)
 payload and receipt handling. A receipt means received, not processed.
-Pairing, live refresh and delivery, and chat are not implemented yet.
+Live answers and chat are not implemented yet.
 
 License: Apache-2.0.
