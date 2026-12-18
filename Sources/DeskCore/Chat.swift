@@ -44,9 +44,10 @@ public struct ChatMessage: Decodable, Identifiable {
     public let kind: Kind
     public let receipt: Receipt
     public let parent: String?
+    public let request_id: UUID?
 }
 
-private func valid(_ token: String) -> Bool {
+func valid(_ token: String) -> Bool {
     (1...256).contains(token.utf8.count) && token.utf8.allSatisfy {
         switch $0 {
         case 48...57, 65...90, 97...122, 45, 95: true

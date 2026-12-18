@@ -1,4 +1,4 @@
-# Direct history v1 — proposed Answer Desk contract
+# Direct history v1 — Answer Desk contract
 
 [chat-v1.json](Sources/DeskCore/chat-v1.json) is the executable example. Each key
 starting with / is a paired GET target. Return its **body** as JSON and its
@@ -56,3 +56,37 @@ A legacy 404 doesn't imply the inbox is down. On live integration, clear
 history on scope loss, disconnect or expiry, discard stale responses, and
 test with two sessions. This offline phase only exercises the projection
 consumer, not server authorization, refresh races, delivery or writes.
+
+## Paired compose v1
+
+This is the agreed wire contract, not a claim that the server or UI ships it.
+Use the same loopback port and session cookie as pairing. Recheck scope and
+compose permission on both calls. Employee route describes the reverse
+direction only: unavailable does **not** disable compose. Sending a chat
+does not answer a tracked question.
+
+1. GET /api/v1/chat/{employee}/send immediately before each attempt.
+   200 returns JSON with nonempty nonce and token strings; 403 disabled,
+   404 unknown or out of scope. Never post without successful authorization.
+2. POST to the same path with Origin equal to the loopback origin,
+   Content-Type application/json, and exactly these fields:
+
+       {"nonce":"example","token":"example","thread":null,"text":"Hello","request_id":"d5467782-925c-4fd0-80c4-b8d1d36a7ba9"}
+
+   thread is null for a new conversation or a visible opaque thread ID.
+   Preserve text exactly: nonblank, 1–8192 UTF-8 bytes, no NUL.
+   The UUID belongs to this logical send. Scope idempotency to human,
+   employee and UUID: identical thread and text return the original result
+   even with fresh auth. Changed payload returns 409.
+3. 200 returns e.g. {"thread":"t","id":"m","receipt":"accepted"}.
+   Accepted means stored, not read. 400 invalid, 403 disabled or bad token,
+   404 absent or out of scope. On either call 401 clears the whole session.
+
+Show pending immediately. On POST network error, 5xx or malformed success
+show unconfirmed. Retry only by explicit action, same UUID and payload,
+with fresh authorization. A later refusal cannot disprove an earlier write.
+Never replay across pairings. Match accepted messages by returned thread
+and row ID. Human Desk history rows may also include request_id (UUID)
+for reconciliation when a receipt was lost. Poll the active thread and
+thread index every two seconds in foreground; refresh immediately after
+send. Restart pagination on change.
