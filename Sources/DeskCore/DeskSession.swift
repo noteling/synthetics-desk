@@ -38,6 +38,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         return message == nil && inbox.needs_you.isEmpty && inbox.worth_noticing.isEmpty &&
             inbox.blockers.isEmpty && inbox.you_could.isEmpty ? "You’re all caught up" : nil
     }
+    public private(set) var outgoing: ChatSubmission?
     private var cookie: String?
     public var paired: Bool { cookie != nil }
     public private(set) var busy = false
@@ -219,10 +220,73 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     }
 
     private func clear() {
+        outgoing = nil
         editor = nil
         result = nil
         cookie = nil
         inbox = nil
         message = nil
+    }
+}
+
+extension DeskSession {
+    public func sendChat(employee: String, thread: String?, text: String) async {
+        guard paired, !busy, editor == nil, outgoing == nil,
+              valid(employee), thread.map(valid) ?? true,
+              ChatSubmission.allowed(text) else { return }
+        await submitChat(ChatSubmission(employee: employee, thread: thread, text: text), retry: false)
+    }
+
+    public func dismissChat(_ id: UUID) {
+        guard !busy, outgoing?.id == id else { return }
+        outgoing = nil
+    }
+
+    public func retryChat() async {
+        guard paired, !busy, editor == nil, let outgoing, outgoing.state == .unconfirmed else { return }
+        await submitChat(outgoing, retry: true)
+    }
+
+    private func submitChat(_ submission: ChatSubmission, retry: Bool) async {
+        busy = true
+        defer { busy = false }
+        outgoing = submission
+        outgoing?.state = .pending
+        var request = URLRequest(url: URL(string: origin + "/api/v1/chat/" + submission.employee + "/send")!)
+        request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        var posted = false
+        do {
+            let (data, response) = try await send(request)
+            guard response.url == request.url else { throw ChatError.invalid }
+            guard response.statusCode == 200 else {
+                chatFailure(response.statusCode, posted: false, retry: retry)
+                return
+            }
+            request.httpBody = try submission.payload(auth: data)
+            request.httpMethod = "POST"
+            request.setValue(origin, forHTTPHeaderField: "Origin")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            posted = true
+            let (body, result) = try await send(request)
+            guard result.url == request.url else { throw ChatError.invalid }
+            guard result.statusCode == 200 else {
+                chatFailure(result.statusCode, posted: true, retry: retry)
+                return
+            }
+            outgoing?.state = submission.receipt(body)
+        } catch {
+            outgoing?.state = posted || retry ? .unconfirmed : .notSent
+        }
+    }
+
+    private func chatFailure(_ status: Int, posted: Bool, retry: Bool) {
+        if status == 401 {
+            clear()
+            message = ChatError.expired.description
+        } else if [400,403,404,409].contains(status) && !retry {
+            outgoing?.state = .rejected(status)
+        } else {
+            outgoing?.state = posted || retry ? .unconfirmed : .notSent
+        }
     }
 }
