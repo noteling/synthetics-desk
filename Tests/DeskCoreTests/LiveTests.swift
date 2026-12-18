@@ -341,3 +341,22 @@ import Testing
     #expect(next.timeline.map(\.id) == ["m4","m3","m2","m1"])
     #expect(next.history?.older == "p4")
 }
+
+@MainActor @Test func pairingOpensChatBeforeAdmin() async {
+    let server = Backend()
+    var requests = [String]()
+    let desk = DeskSession { request in
+        requests.append(request.url!.path)
+        return try await server.handle(request)
+    }
+    await desk.openChat("test", port: "9898")
+    #expect(desk.chat?.thread?.id == "slack7")
+    #expect(!requests.contains("/api/v1/inbox"))
+    #expect(desk.inbox == nil)
+    await desk.refresh()
+    #expect(desk.inbox != nil)
+    #expect(desk.chat?.thread?.id == "slack7")
+    let before = requests
+    await desk.openChat("again", port: "9898")
+    #expect(requests == before)
+}
