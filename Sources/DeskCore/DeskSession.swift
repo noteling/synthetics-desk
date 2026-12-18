@@ -115,8 +115,12 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
                 message = "Session expired. Pair again."
                 return
             }
+            // Preserve the last snapshot on a transient outage, not denied
+            // reads or an invalid replacement.
+            if (400..<500).contains(response.statusCode) { inbox = nil }
             guard response.statusCode == 200 else { throw URLError(.badServerResponse) }
-            inbox = try JSONDecoder().decode(Inbox.self, from: data)
+            inbox = nil
+            inbox = try JSONDecoder().decode(Inbox.self, from: data).validated()
             message = nil
         } catch {
             message = "Check that Answer Desk is running on port \(port), then choose Refresh."

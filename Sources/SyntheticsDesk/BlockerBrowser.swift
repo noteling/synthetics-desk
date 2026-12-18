@@ -17,14 +17,7 @@ struct BlockerBrowser: View {
                 if let time = snapshot.as_of {
                     Text("Snapshot: \(time)").foregroundStyle(.secondary)
                 }
-                Picker("Show", selection: $filter) {
-                    Text("All waits").tag(BlockerSnapshot.Filter.all)
-                    Text("Scheduled wake").tag(BlockerSnapshot.Filter.scheduled)
-                    Text("No listed recipient").tag(BlockerSnapshot.Filter.unassigned)
-                    ForEach(snapshot.people, id: \.self) { person in
-                        Text("Waiting on \(person)").tag(BlockerSnapshot.Filter.person(person))
-                    }
-                }
+                WaitFilter(snapshot: snapshot, filter: $filter)
                 let rows = snapshot.rows(filter)
                 if rows.isEmpty {
                     ContentUnavailableView("No matching waits", systemImage: "hourglass")
@@ -45,5 +38,21 @@ struct BlockerBrowser: View {
                 ContentUnavailableView("Sample unavailable", systemImage: "exclamationmark.triangle")
             }
         }.padding().frame(width: 500, height: 500)
+    }
+}
+
+struct WaitFilter: View {
+    let snapshot: BlockerSnapshot
+    @Binding var filter: BlockerSnapshot.Filter
+
+    var body: some View {
+        Picker("Show", selection: $filter) {
+            Text("All waits").tag(BlockerSnapshot.Filter.all)
+            Text("Scheduled wake").tag(BlockerSnapshot.Filter.scheduled)
+            Text("No listed recipient").tag(BlockerSnapshot.Filter.unassigned)
+            ForEach(snapshot.people, id: \.self) { person in
+                Text("Waiting on \(person)").tag(BlockerSnapshot.Filter.person(person))
+            }
+        }
     }
 }

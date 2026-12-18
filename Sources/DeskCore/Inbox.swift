@@ -6,6 +6,25 @@ public struct Inbox: Decodable {
         (needs_you + you_could).filter { $0.id == item.id } == [item]
     }
 
+    // Identity is local to one decoded snapshot, even when as_of is absent.
+    private enum CodingKeys: String, CodingKey { case as_of, needs_you, worth_noticing, blockers, you_could }
+    public let snapshotID = UUID()
+
+    func validated() throws -> Self {
+        var seen = Set<String>()
+        func check(_ rows: [Item], kinds: Set<String>) throws {
+            for row in rows {
+                guard kinds.contains(row.ref.kind), !row.id.isEmpty, seen.insert(row.id).inserted else {
+                    throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "Invalid inbox row"))
+                }
+            }
+        }
+        try check(needs_you + you_could, kinds: ["question"])
+        try check(worth_noticing, kinds: ["work", "notice"])
+        try check(blockers, kinds: ["work"])
+        return self
+    }
+
     public let as_of: String?
     public let needs_you, worth_noticing, blockers, you_could: [Item]
 }

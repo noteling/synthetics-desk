@@ -62,7 +62,9 @@ Choose **Try sample → Admin → Worth noticing → Explore sample tags** for a
 
 Choose **Try sample → Admin → Blockers → Explore more sample blockers** to filter
 a separate [read-only snapshot](BLOCKERS.md) by recipient or scheduled wake.
-The paired inbox still shows the existing summary only.
+The paired inbox offers the same filters directly under Blockers when
+waits are listed. Refreshing the snapshot resets them. Unknown wait starts
+are never inferred from update times.
 
 To connect, start the engine’s [Answer Desk](https://github.com/noteling/synthetic/blob/main/docs/answer-desk.md)
 on this Mac. Set **Port** to the port your trusted local Answer Desk uses
@@ -72,8 +74,9 @@ there receives your pairing code. Enter a fresh one-time code from
 snapshot automatically and opens **Chat**. Choose **Admin** for the inbox,
 including tracked questions. In Admin, if it says **Inbox unavailable**, check the server
 and choose **Refresh** without pairing again. To change the port after
-pairing, disconnect first and use a fresh code. Choose **Refresh** to update it; after a failed manual refresh
-the last successful snapshot stays visible. **Disconnect** or quitting
+pairing, disconnect first and use a fresh code. Choose **Refresh** to update it; on a temporary outage
+the last successful snapshot stays visible. A rejected read (4xx) or
+malformed snapshot clears the inbox. **Disconnect** or quitting
 forgets the session locally; use the engine’s `answer-desk logout-all` to
 revoke sessions server-side. Pair again after expiry. The app trusts this
 Mac’s account, keeps the cookie only in memory and follows no redirects.

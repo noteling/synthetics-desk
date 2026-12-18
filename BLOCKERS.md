@@ -2,8 +2,7 @@
 
 Reuse Answer Desk Native v1 GET /api/v1/inbox, not another endpoint or a
 Lookout scrape. [Fixture](Sources/DeskCore/blockers-v1.json) is the relevant
-slice of one successful response, not an additional request. The detail view
-is sample only. Existing paired summary and transport are unchanged.
+slice of one successful response, not an additional request. The paired list uses the same filters inline.
 
 * Authorize the session on each read. Project only waiting, non-routine work
   the paired principal may see. For the current local owner this means their
@@ -24,7 +23,7 @@ is sample only. Existing paired summary and transport are unchanged.
   wait if tracked later. Times are UTC. A scheduled wake may coexist with
   a question; it is neither a due date nor proof the wait ended. Preserve
   wire order. Missing or lagging exports can make this list incomplete.
-* No new actions. On future integration reuse the current inbox lifecycle,
+* No new actions. Reuse the current inbox lifecycle,
   clear filters on replacement, never combine snapshots or sessions.
   Before enabling, server tests must cover denied/expired sessions,
   hidden rows and linked recipients (including revoked grants), omitted
