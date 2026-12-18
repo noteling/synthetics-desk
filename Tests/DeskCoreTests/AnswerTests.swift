@@ -1,0 +1,174 @@
+import Foundation
+import Testing
+@testable import DeskCore
+
+@MainActor private final class Server {
+    let sample: Sample
+    let cookie = "desk=" + String(repeating: "0", count: 64)
+    var calls = [URLRequest]()
+    var loads = 0
+    var status = 200
+    var body: Data
+    var wrongURL = false
+    var during: (() async -> Void)?
+
+    init() throws {
+        sample = try Sample.load()
+        let q = sample.question
+        body = try JSONEncoder().encode(["question_id": q.question_id, "body": q.body,
+                                         "nonce": q.nonce, "token": q.token])
+    }
+
+    func connect() async -> DeskSession {
+        let desk = DeskSession { [self] request in
+            var data = Data()
+            var code = 303
+            var url = request.url!
+            if url.path == "/api/v1/inbox" {
+                loads += 1
+                data = Data(#"{"needs_you":[],"worth_noticing":[],"blockers":[],"you_could":[]}"#.utf8)
+                code = 200
+            } else if url.path != "/pair" {
+                calls.append(request)
+                if let action = during {
+                    during = nil
+                    await action()
+                }
+                if status == 0 { throw URLError(.timedOut) }
+                code = status
+                data = body
+                if wrongURL { url.appendPathComponent("wrong") }
+            }
+            return (data, HTTPURLResponse(url: url, statusCode: code, httpVersion: nil,
+                                          headerFields: ["Set-Cookie": cookie])!)
+        }
+        await desk.pair("sample")
+        return desk
+    }
+}
+
+@MainActor @Test func identicalManualRetry() async throws {
+    let server = try Server()
+    let desk = await server.connect()
+    let row = server.sample.inbox.needs_you[0]
+    server.during = { await desk.open(row) }
+    await desk.open(row)
+    let editor = try #require(desk.editor)
+    #expect(editor.question.body == server.sample.question.body)
+    await desk.answer(editor, " ")
+    await desk.retry(editor)
+    await desk.open(row)
+    #expect(server.calls.count == 1)
+    server.status = 0
+    server.during = {
+        await desk.answer(editor, "duplicate")
+        desk.close()
+    }
+    await desk.answer(editor, " Monday ")
+    #expect(server.calls.count == 2)
+    let bytes = try #require(server.calls.last?.httpBody)
+    #expect(try JSONDecoder().decode([String:String].self, from: bytes) == server.sample.post)
+    #expect(desk.result == .unconfirmed(bytes))
+    await desk.answer(editor, "changed")
+    await desk.refresh()
+    #expect(server.loads == 1)
+    #expect(desk.result == .unconfirmed(bytes))
+    #expect(server.calls.count == 2)
+    server.during = { await desk.retry(editor) }
+    server.status = 503
+    await desk.retry(editor)
+    server.status = 200
+    server.body = try JSONEncoder().encode(server.sample.receipt)
+    server.wrongURL = true
+    await desk.retry(editor)
+    #expect(desk.result == .unconfirmed(bytes))
+    server.wrongURL = false
+    await desk.retry(editor)
+    #expect(desk.result == .received(server.sample.receipt["event_id"]!))
+    await desk.retry(editor)
+    #expect(server.calls.count == 5)
+    let origin = "http://127.0.0.1:8766"
+    for (i, request) in server.calls.enumerated() {
+        #expect(request.url?.absoluteString == origin + "/api/v1/q/alex/" + row.ref.id)
+        #expect(request.value(forHTTPHeaderField: "Cookie") == server.cookie)
+        #expect(request.httpMethod == (i == 0 ? "GET" : "POST"))
+        if i > 0 {
+            #expect(request.httpBody == bytes)
+            #expect(request.value(forHTTPHeaderField: "Origin") == origin)
+            #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
+        }
+    }
+    desk.close()
+    #expect(desk.editor == nil && desk.result == nil)
+}
+
+@MainActor @Test func questionGuards() async throws {
+    let server = try Server()
+    let desk = await server.connect()
+    let row = server.sample.inbox.needs_you[0]
+    await desk.open(server.sample.inbox.worth_noticing[0])
+    #expect(server.calls.isEmpty)
+    await desk.open(server.sample.inbox.you_could[0]) // wrong question_id
+    #expect(desk.editor == nil)
+    server.wrongURL = true
+    await desk.open(row)
+    #expect(desk.editor == nil)
+    server.wrongURL = false
+    server.status = 409
+    server.body = Data(#"{"error":"approval_required"}"#.utf8)
+    await desk.open(row)
+    #expect(desk.editor == nil)
+    #expect(desk.message?.contains("web") == true)
+    server.status = 401
+    await desk.open(row)
+    #expect(!desk.paired)
+    await desk.open(row)
+    #expect(server.calls.count == 4)
+}
+
+@MainActor @Test func settledRefusals() async throws {
+    let server = try Server()
+    let desk = await server.connect()
+    let row = server.sample.inbox.needs_you[0]
+    await desk.open(row)
+    let old = try #require(desk.editor)
+    desk.close()
+    await desk.open(row)
+    let current = try #require(desk.editor)
+    await desk.answer(old, "no")
+    #expect(server.calls.count == 2)
+    server.status = 503
+    await desk.answer(current, "yes")
+    await desk.retry(old)
+    #expect(server.calls.count == 3)
+    server.status = 409
+    server.body = Data(#"{"error":"conflict"}"#.utf8)
+    await desk.retry(current)
+    #expect(desk.result?.description.contains("different") == true)
+    await desk.retry(current)
+    #expect(server.calls.count == 4)
+    desk.disconnect()
+    #expect(desk.editor == nil && desk.result == nil)
+}
+
+@MainActor @Test func expiredPost() async throws {
+    let server = try Server()
+    let desk = await server.connect()
+    await desk.open(server.sample.inbox.needs_you[0])
+    let editor = try #require(desk.editor)
+    server.status = 401
+    await desk.answer(editor, "Monday")
+    #expect(!desk.paired && desk.editor == nil && desk.inbox == nil)
+}
+
+@Test func rejectUnsafeRoutes() throws {
+    let row = try Sample.load().inbox.needs_you[0]
+    for bad in ["", ".", "..", "../alex", "a/b", "%2f", "a?b", "a#b"] {
+        for (home, id) in [(bad, row.ref.id), (row.home, bad)] {
+            let item = Item(id: row.id, employee: row.employee, home: home, title: row.title,
+                            timestamp: nil, ref: .init(kind: "question", id: id, project: nil),
+                            waiting_for: nil, since: nil, wake_at: nil, on_whom: nil)
+            #expect(!item.canAnswer)
+        }
+    }
+}

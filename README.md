@@ -29,7 +29,7 @@ swift run SyntheticsDesk
 To connect, start the engine’s [Answer Desk](https://github.com/noteling/synthetic/blob/main/docs/answer-desk.md)
 on this Mac at `127.0.0.1:8766`. Enter a fresh one-time code from
 `answer-desk pair` in the secure field and choose **Pair**. The app loads a
-read-only snapshot. Choose **Refresh** to update it; after a failed refresh
+snapshot. Choose **Refresh** to update it; after a failed refresh
 the last successful snapshot stays visible. **Disconnect** or quitting
 forgets the session locally; use the engine’s `answer-desk logout-all` to
 revoke sessions server-side. Pair again after expiry. The app trusts this
@@ -44,6 +44,12 @@ from a work update.
 Tests run offline with simulated responses and the r1 fixture and check the
 [Desk API](https://github.com/noteling/synthetic/blob/main/docs/answer-desk.md#native-desk-v1)
 payload and receipt handling. A receipt means received, not processed.
-Live answers and chat are not implemented yet.
+Choose **Review question** to read the full current question before sending
+an answer or choosing Yes/No. Approval requests must use the web desk.
+Finish or close one question before opening another or refreshing. If a
+receipt is uncertain, **Retry identical answer** resends the original bytes
+only on request. Discarding the retry does not recall a sent answer.
+Quitting or session expiry loses local drafts and retries. Chat is not
+implemented yet.
 
 License: Apache-2.0.

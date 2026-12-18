@@ -18,7 +18,7 @@ public struct Question: Decodable {
 
 public enum Reply: Equatable {
     case received(String)
-    case invalid, pairAgain, forbidden, refresh, approvalRequired
+    case invalid, pairAgain, forbidden, refresh, approvalRequired, conflict
     case unconfirmed(Data)
 
     private struct Receipt: Decodable {
@@ -33,7 +33,12 @@ public enum Reply: Equatable {
         case 404: self = .refresh
         case 409:
             let error = try? JSONDecoder().decode([String: String].self, from: body)
-            self = error?["error"] == "approval_required" ? .approvalRequired : .refresh
+            switch error?["error"] {
+            case "approval_required": self = .approvalRequired
+            case "conflict": self = .conflict
+            case "not_open": self = .refresh
+            default: self = .unconfirmed(submitted)
+            }
         case 200:
             guard let receipt = try? JSONDecoder().decode(Receipt.self, from: body),
                   receipt.status == "accepted", !receipt.event_id.isEmpty else {
@@ -43,6 +48,21 @@ public enum Reply: Equatable {
             self = .received(receipt.event_id)
         default:
             self = .unconfirmed(submitted)
+        }
+    }
+}
+
+extension Reply {
+    public var description: String {
+        switch self {
+        case .received(let id): "Received · \(id). This confirms storage, not action."
+        case .invalid: "Invalid answer. Close and reopen the question."
+        case .pairAgain: "Session expired. Pair again."
+        case .forbidden: "Authorization failed. Refresh or pair again."
+        case .refresh: "Question no longer open. Refresh the inbox."
+        case .approvalRequired: "Approval required. Use the Answer Desk web page."
+        case .conflict: "A different answer was submitted. Refresh the inbox."
+        case .unconfirmed: "Receipt not confirmed. Retry sends the identical answer."
         }
     }
 }

@@ -72,7 +72,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     }
 
     public func refresh() async {
-        guard !busy, paired else { return }
+        guard !busy, paired, editor == nil else { return }
         busy = true
         defer { busy = false }
         await loadInbox()
@@ -97,12 +97,88 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         }
     }
 
+    public struct Editor: Identifiable {
+        public let id = UUID()
+        public let itemID: String
+        public let question: Question
+        fileprivate let url: URL
+    }
+
+    public private(set) var editor: Editor?
+    public private(set) var result: Reply?
+
+    public func open(_ item: Item) async {
+        guard paired, !busy, editor == nil, item.canAnswer,
+              let url = URL(string: Self.origin + "/api/v1/q/\(item.home)/\(item.ref.id)") else { return }
+        busy = true
+        defer { busy = false }
+        var request = URLRequest(url: url)
+        request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        message = nil
+        defer {
+            if editor == nil && message == nil { message = "Couldn’t open this question. Try Refresh." }
+        }
+        guard let (data, response) = try? await send(request), response.url == url else { return }
+        guard response.statusCode == 200 else {
+            let failure = Reply(status: response.statusCode, body: data, submitted: Data())
+            if case .unconfirmed = failure { return }
+            if failure == .pairAgain { clear() }
+            message = failure.description
+            return
+        }
+        guard let question = try? JSONDecoder().decode(Question.self, from: data),
+              question.question_id == item.ref.id else { return }
+        message = nil
+        editor = Editor(itemID: item.id, question: question, url: url)
+    }
+
+    public func close() {
+        guard !busy else { return }
+        editor = nil
+        result = nil
+    }
+
+    public func answer(_ target: Editor, _ text: String) async {
+        guard !busy, editor?.id == target.id, result == nil,
+              let bytes = try? target.question.submission(answer: text) else { return }
+        await post(target, bytes)
+    }
+
+    public func retry(_ target: Editor) async {
+        guard !busy, editor?.id == target.id, case .unconfirmed(let bytes) = result else { return }
+        await post(target, bytes)
+    }
+
+    private func post(_ target: Editor, _ bytes: Data) async {
+        busy = true
+        defer { busy = false }
+        var request = URLRequest(url: target.url)
+        request.httpMethod = "POST"
+        request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        request.setValue(Self.origin, forHTTPHeaderField: "Origin")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = bytes
+        guard let (data, response) = try? await send(request), response.url == target.url else {
+            result = .unconfirmed(bytes)
+            return
+        }
+        let reply = Reply(status: response.statusCode, body: data, submitted: bytes)
+        if reply == .pairAgain {
+            clear()
+            message = reply.description
+        } else {
+            result = reply
+        }
+    }
+
     public func disconnect() {
         guard !busy else { return }
         clear()
     }
 
     private func clear() {
+        editor = nil
+        result = nil
         cookie = nil
         inbox = nil
         message = nil
