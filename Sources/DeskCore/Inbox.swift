@@ -1,0 +1,34 @@
+import Foundation
+
+public struct Inbox: Decodable {
+    public let as_of: String?
+    public let needs_you, worth_noticing, blockers, you_could: [Item]
+}
+
+public struct Item: Decodable, Identifiable {
+    public struct Reference: Decodable {
+        public let kind, id: String
+        public let project: String?
+    }
+
+    public let id, employee, home, title: String
+    public let timestamp: String?
+    public let ref: Reference
+    public let waiting_for, since, wake_at: String?
+    public let on_whom: [String]?
+
+    public var waitStart: String { since ?? "Unknown" }
+}
+
+public struct Sample: Decodable {
+    public let inbox: Inbox
+    public let question: Question
+    let post, receipt, error: [String: String]
+
+    public static func load() throws -> Sample {
+        guard let url = Bundle.module.url(forResource: "fixture-r1", withExtension: "json") else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        return try JSONDecoder().decode(Self.self, from: Data(contentsOf: url))
+    }
+}

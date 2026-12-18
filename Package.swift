@@ -1,0 +1,12 @@
+// swift-tools-version: 6.0
+import PackageDescription
+
+let package = Package(
+    name: "SyntheticsDesk",
+    platforms: [.macOS(.v14)],
+    targets: [
+        .target(name: "DeskCore", resources: [.copy("fixture-r1.json")]),
+        .executableTarget(name: "SyntheticsDesk", dependencies: ["DeskCore"]),
+        .testTarget(name: "DeskCoreTests", dependencies: ["DeskCore"])
+    ]
+)
