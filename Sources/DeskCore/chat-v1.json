@@ -1,0 +1,60 @@
+{
+  "/api/v1/chat/employees": {
+    "status": 200, "body": {
+      "path": "/api/v1/chat/employees", "cursor": null, "older": null,
+      "rows": [
+        {"id":"fern","name":"Fern","route":"unavailable"},
+        {"id":"ash","name":"Ash","route":"configured"}
+      ]
+    }
+  },
+  "/api/v1/chat/ash/threads": {
+    "status": 200, "body": {
+      "path": "/api/v1/chat/ash/threads", "cursor": null, "older": null, "rows": []
+    }
+  },
+  "/api/v1/chat/fern/threads": {
+    "status": 200, "body": {
+      "path": "/api/v1/chat/fern/threads", "cursor": null, "older":"t1",
+      "rows":[{"id":"slack7","channel":"Slack","latest":"2026-11-05T14:10:00Z","title":"Planning"}]
+    }
+  },
+  "/api/v1/chat/fern/threads?older=t1": {
+    "status": 200, "body": {
+      "path": "/api/v1/chat/fern/threads", "cursor":"t1", "older":null,
+      "rows":[{"id":"mail7","channel":"Email","latest":"2026-11-03T14:00:00Z","title":"Notes"}]
+    }
+  },
+  "/api/v1/chat/fern/threads/slack7": {
+    "status": 200, "body": {
+      "path": "/api/v1/chat/fern/threads/slack7", "cursor":null, "older":"h1",
+      "rows":[
+        {"id":"b","direction":"employee","channel":"Desk","time":"2026-11-05T14:10:00Z",
+         "kind":"question","parent":"a","text":"Would Thursday work?","receipt":"unavailable"}
+      ]
+    }
+  },
+  "/api/v1/chat/fern/threads/slack7?older=h1": {
+    "status": 200, "body": {
+      "path": "/api/v1/chat/fern/threads/slack7", "cursor":"h1", "older":null,
+      "rows":[
+        {"id":"a","direction":"human","channel":"Slack","time":"2026-11-05T14:00:00Z",
+         "kind":"message","parent":null,"text":"Which day?","receipt":"accepted"}
+      ]
+    }
+  },
+  "/api/v1/chat/fern/threads/mail7": {
+    "status": 200, "body": {
+      "path": "/api/v1/chat/fern/threads/mail7", "cursor":null, "older":null,
+      "rows":[
+        {"id":"c","direction":"human","channel":"Email","time":"2026-11-03T14:00:00Z",
+         "kind":"attachment","parent":null,"text":"Attachment not shown","receipt":"accepted"}
+      ]
+    }
+  },
+  "error-401":{"status":401,"body":{"error":"pair_again"}},
+  "error-403":{"status":403,"body":{"error":"disabled"}},
+  "error-404":{"status":404,"body":{"error":"not_found"}},
+  "error-409":{"status":409,"body":{"error":"restart"}},
+  "error-503":{"status":503,"body":{"error":"unavailable"}}
+}

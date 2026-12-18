@@ -13,7 +13,7 @@ The goal: one window that shows what your employees need from you, and lets you 
 
 Messages can come from any source. The app is one more channel under the Synthetics
 channel contract, so a team's own Slack, email or other connector keeps working
-next to it, and the app shows every conversation whichever connector carried it.
+next to it, and the goal is to show your direct conversations whichever connector carried them.
 
 ## Run the inbox
 
@@ -49,7 +49,10 @@ an answer or choosing Yes/No. Approval requests must use the web desk.
 Finish or close one question before opening another or refreshing. If a
 receipt is uncertain, **Retry identical answer** resends the original bytes
 only on request. Discarding the retry does not recall a sent answer.
-Quitting or session expiry loses local drafts and retries. Chat is not
+Quitting or session expiry loses local drafts and retries. For read-only chat,
+choose **Try sample → Chat history**. Pick Fern, open Planning and choose
+**Show older** for the original message. Ash has no threads. This uses
+[synthetic direct history](CHAT.md) only. Paired chat and sending aren't
 implemented yet.
 
 License: Apache-2.0.
