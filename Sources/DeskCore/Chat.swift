@@ -25,17 +25,17 @@ public enum ChatError: Error {
     }
 }
 
-public struct ChatEmployee: Decodable, Identifiable {
+public struct ChatEmployee: Decodable, Identifiable, Equatable {
     public enum Route: String, Decodable { case configured, unavailable }
     public let id, name: String
     public let route: Route
 }
 
-public struct ChatThread: Decodable, Identifiable {
+public struct ChatThread: Decodable, Identifiable, Equatable {
     public let id, channel, latest, title: String
 }
 
-public struct ChatMessage: Decodable, Identifiable {
+public struct ChatMessage: Decodable, Identifiable, Equatable {
     public enum Direction: String, Decodable { case human, employee }
     public enum Kind: String, Decodable { case message, question, approval, attachment }
     public enum Receipt: String, Decodable { case accepted, pending, delivered, failed, unavailable }
@@ -63,6 +63,16 @@ public struct ChatPage<Row: Identifiable & Decodable> where Row.ID == String {
     }
 
     let path: String
+    private var firstCount = 0
+    private var hadOlder = false
+
+    // Tokens can rotate even when visible results are unchanged.
+    mutating func refresh(_ page: Self) where Row: Equatable {
+        if !rows.prefix(firstCount).elementsEqual(page.rows) || hadOlder != page.hadOlder {
+            self = page
+        }
+    }
+
     private var seen = Set<String>()
     public private(set) var rows = [Row]()
     public private(set) var older: String?
@@ -70,6 +80,8 @@ public struct ChatPage<Row: Identifiable & Decodable> where Row.ID == String {
     init(path: String, using read: (String) throws -> Data) throws {
         self.path = path
         try append(read(path))
+        firstCount = rows.count
+        hadOlder = older != nil
     }
 
     public mutating func more(using read: (String) throws -> Data) throws {
