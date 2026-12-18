@@ -2,40 +2,61 @@ import DeskCore
 import SwiftUI
 
 struct ChatBrowser: View {
-    @Binding var chat: Conversations
-    @State private var error: String?
+    let chat: Conversations
+    let desk: DeskSession?
+    let navigate: (ChatRead) -> Void
+    let admin: () -> Void
+
 
     var body: some View {
         HStack(spacing: 0) {
             List(selection: Binding(get: { chat.employee?.id }, set: { id in
-                if let id, id != chat.employee?.id { update { try chat.selectEmployee(id) } }
+                if let id, id != chat.employee?.id { navigate(.employee(id)) }
             })) {
                 Section("Employees") {
                     ForEach(chat.employees.rows) { person in
                         Label(person.name, systemImage: "person.crop.circle").tag(person.id)
                     }
                     if chat.employees.older != nil {
-                        Button("More employees") { update { try chat.moreEmployees() } }
+                        Button("More employees") { navigate(.moreEmployees) }
                     }
                 }
             }
-            .listStyle(.sidebar).frame(width: 200)
+            .disabled(desk?.busy == true).listStyle(.sidebar).frame(width: 200)
             Divider()
             VStack(spacing: 0) {
                 if let person = chat.employee {
-                    header(person)
+                    header(person).disabled(desk?.busy == true)
                     Divider()
-                    transcript(person)
+                    transcript(person).disabled(desk?.busy == true)
                 } else {
                     ContentUnavailableView("No employees enabled", systemImage: "person.2")
                 }
-                if let error { Text(error).foregroundStyle(.secondary) }
                 Divider()
-                HStack {
-                    TextField("Read-only sample", text: .constant(""), axis: .vertical)
-                        .textFieldStyle(.roundedBorder)
-                    Button("Send") {}.buttonStyle(.borderedProminent)
-                }.disabled(true).padding()
+                if let desk {
+                    if let sent = desk.outgoing {
+                        SubmissionView(desk: desk, sent: sent)
+                    }
+                    if let target = desk.destination {
+                        HStack {
+                            TextField("Message " + (chat.employee?.name ?? ""), text: Binding(
+                                get: { desk.draft(at: target) },
+                                set: { desk.edit($0, at: target) }
+                            ), axis: .vertical)
+                            .lineLimit(1...5).textFieldStyle(.roundedBorder)
+                            .onSubmit { Task { await desk.compose(target) } }
+                            Button("Send") { Task { await desk.compose(target) } }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(!desk.canCompose || !ChatSubmission.allowed(desk.draft(at: target)))
+                        }.padding().id(target)
+                    }
+                } else {
+                    HStack {
+                        TextField("Read-only sample", text: .constant(""), axis: .vertical)
+                            .textFieldStyle(.roundedBorder)
+                        Button("Send") {}.buttonStyle(.borderedProminent)
+                    }.disabled(true).padding()
+                }
             }
         }
     }
@@ -51,14 +72,14 @@ struct ChatBrowser: View {
             Menu(chat.thread?.title ?? "New conversation") {
                 ForEach(chat.threads?.rows ?? []) { thread in
                     Button("\(thread.title) · \(thread.channel) · \(thread.latest)") {
-                        update { try chat.selectThread(thread.id) }
+                        navigate(.thread(thread.id))
                     }
                 }
                 if chat.threads?.older != nil {
-                    Button("More threads") { update { try chat.moreThreads() } }
+                    Button("More threads") { navigate(.moreThreads) }
                 }
             }.frame(maxWidth: 270)
-            Button("New") { update { try chat.selectThread(nil) } }
+            Button("New") { navigate(.thread(nil)) }
         }.padding()
     }
 
@@ -66,7 +87,7 @@ struct ChatBrowser: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
                 if chat.history?.older != nil {
-                    Button("Show older") { update { try chat.moreHistory() } }
+                    Button("Show older") { navigate(.moreHistory) }
                 }
                 if chat.timeline.isEmpty {
                     Text(chat.thread == nil ? "New conversation" : "No messages")
@@ -80,7 +101,7 @@ struct ChatBrowser: View {
                             .font(.caption).foregroundStyle(.secondary)
                         switch message.kind {
                         case .question:
-                            Button("Check Admin → Needs you") { chat.section = .admin }
+                            Button("Check Admin → Needs you") { admin() }
                         case .approval: Text("Approval · Use the web desk.")
                         case .attachment: Text("Media unavailable")
                         case .message: EmptyView()
@@ -92,9 +113,35 @@ struct ChatBrowser: View {
         .defaultScrollAnchor(.bottom)
         .id([person.id, chat.thread?.id ?? ""])
     }
+}
 
-    private func update(_ action: () throws -> Void) {
-        do { try action(); error = nil }
-        catch { self.error = (error as? ChatError ?? .invalid).description }
+struct SubmissionView: View {
+    let desk: DeskSession
+    let sent: ChatSubmission
+
+    private var status: String {
+        switch sent.state {
+        case .pending: "Sending…"
+        case .notSent: "Not sent. Copy your text before dismissing."
+        case .rejected: "Request rejected. Copy your text before dismissing."
+        case .accepted: "Stored · waiting for history"
+        case .unconfirmed: "Send unconfirmed · dismissing loses retry, not the message"
+        }
+    }
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading) {
+                Text("To \(sent.employee) · \(sent.thread ?? "new conversation") · \(status)").font(.caption)
+                Text(sent.text).textSelection(.enabled).lineLimit(3)
+            }
+            Spacer()
+            if sent.state == .unconfirmed {
+                Button("Retry identical message") { Task { await desk.retrySubmission(sent.id) } }
+            }
+            if sent.state != .pending {
+                Button("Dismiss") { desk.dismissChat(sent.id) }
+            }
+        }.padding()
     }
 }

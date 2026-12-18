@@ -44,6 +44,9 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     public private(set) var busy = false {
         didSet { if busy { readID = nil } }
     }
+    private var following = false
+    private var drafts = [Destination: String]()
+    private var pairing = UUID()
     private var readID: UUID?
     public private(set) var chat: Conversations?
     public private(set) var chatError: ChatError?
@@ -240,6 +243,10 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             }
             guard readID == id else { return }
             chat = updated
+            if let outgoing, let employee = updated.employee, let thread = updated.thread,
+               updated.timeline.contains(where: { outgoing.matches($0, employee: employee.id, thread: thread.id) }) {
+                self.outgoing = nil
+            }
             chatError = nil
         } catch {
             guard readID == id else { return }
@@ -260,6 +267,8 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     }
 
     private func clear() {
+        pairing = UUID()
+        drafts.removeAll()
         outgoing = nil
         editor = nil
         result = nil
@@ -330,6 +339,78 @@ extension DeskSession {
             outgoing?.state = .rejected(status)
         } else {
             outgoing?.state = posted || retry ? .unconfirmed : .notSent
+        }
+    }
+}
+
+extension ChatSubmission {
+    func matches(_ row: ChatMessage, employee: String, thread: String) -> Bool {
+        guard self.employee == employee, row.direction == .human else { return false }
+        switch state {
+        case .accepted(let target, let message):
+            return target == thread && message == row.id
+        case .unconfirmed:
+            return (self.thread == nil || self.thread == thread) && row.request_id == id
+        default: return false
+        }
+    }
+}
+
+extension DeskSession {
+    public struct Destination: Hashable {
+        fileprivate let pairing: UUID
+        fileprivate let employee: String
+        fileprivate let thread: String?
+    }
+
+    public var destination: Destination? {
+        guard let employee = chat?.employee else { return nil }
+        return Destination(pairing: pairing, employee: employee.id, thread: chat?.thread?.id)
+    }
+
+    public func edit(_ text: String, at target: Destination) {
+        guard target == destination else { return }
+        drafts[target] = text.isEmpty ? nil : text
+    }
+
+    public func draft(at target: Destination) -> String { drafts[target] ?? "" }
+
+    public var canCompose: Bool {
+        guard !busy, !following, editor == nil else { return false }
+        if case .accepted = outgoing?.state { return true }
+        return outgoing == nil
+    }
+
+    public func compose(_ target: Destination) async {
+        let text = draft(at: target)
+        guard target == destination, canCompose,
+              ChatSubmission.allowed(text) else { return }
+        outgoing = nil
+        drafts[target] = nil
+        await sendChat(employee: target.employee, thread: target.thread, text: text)
+        await refreshSubmission()
+    }
+
+    public func retrySubmission(_ id: UUID) async {
+        guard outgoing?.id == id, outgoing?.state == .unconfirmed, !busy else { return }
+        await retryChat()
+        await refreshSubmission()
+    }
+
+    private func refreshSubmission() async {
+        guard let sent = outgoing, let target = destination else { return }
+        following = true
+        defer { following = false }
+        await chatRead(.poll)
+        if readID == nil, target == destination, target.employee == sent.employee, target.thread == nil,
+           sent.thread == nil, case .accepted(let thread, _) = sent.state,
+           chat?.threads?.rows.contains(where: { $0.id == thread }) == true {
+            await chatRead(.thread(thread))
+            if let current = destination, current.pairing == target.pairing,
+               current.employee == sent.employee, current.thread == thread,
+               drafts[current] == nil {
+                drafts[current] = drafts.removeValue(forKey: target)
+            }
         }
     }
 }

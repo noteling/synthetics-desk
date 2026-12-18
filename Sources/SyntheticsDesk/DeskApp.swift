@@ -36,6 +36,9 @@ private struct DeskView: View {
     @State private var code = ""
     @State private var sample: Sample?
     @State private var chat: Conversations?
+    @State private var section = DeskSection.chat
+    @State private var sampleError: String?
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         VStack(spacing: 0) {
@@ -52,9 +55,19 @@ private struct DeskView: View {
                     }
                     Button("Close sample") { sample = nil; chat = nil }
                 } else if desk.paired {
-                    Label("Local inbox", systemImage: "tray")
+                    Label("Local desk", systemImage: "tray")
                     Spacer()
-                    Button("Refresh") { Task { await desk.refresh() } }
+                    Picker("Section", selection: $section) {
+                        Text("Chat").tag(DeskSection.chat)
+                        Text("Admin").tag(DeskSection.admin)
+                    }.pickerStyle(.segmented).labelsHidden().frame(width: 160)
+                    .disabled(desk.editor != nil)
+                    Button("Refresh") {
+                        Task {
+                            if section == .chat { await desk.chatRead(.start) }
+                            else { await desk.refresh() }
+                        }
+                    }
                         .disabled(desk.editor != nil)
                     Button("Disconnect") { desk.disconnect() }.disabled(desk.editor != nil)
                 } else {
@@ -68,12 +81,17 @@ private struct DeskView: View {
                     Button("Pair") {
                         let submitted = code, selectedPort = port
                         code = ""
-                        Task { await desk.pair(submitted, port: selectedPort) }
+                        section = .chat
+                        Task {
+                            await desk.pair(submitted, port: selectedPort)
+                            await desk.chatRead(.start)
+                        }
                     }
                     .disabled(code.isEmpty)
                     .keyboardShortcut(.defaultAction)
                     Button("Try sample") {
                         code = ""
+                        sampleError = nil
                         sample = try? Sample.load()
                         chat = try? Conversations(sample: ChatSample.load())
                     }
@@ -83,14 +101,39 @@ private struct DeskView: View {
             .disabled(desk.busy)
             .padding()
             Divider()
-            if let message = desk.message, sample == nil {
+            if let message = desk.message, sample == nil, !desk.paired || section == .admin {
                 Text(message).foregroundStyle(.secondary).padding()
             }
             if let sample {
-                if let model = Binding($chat), model.wrappedValue.section == .chat {
-                    ChatBrowser(chat: model)
+                if let chat, chat.section == .chat {
+                    ChatBrowser(chat: chat, desk: nil, navigate: browseSample,
+                                admin: { self.chat?.section = .admin })
+                    if let sampleError { Text(sampleError) }
                 } else {
                     InboxView(inbox: sample.inbox, sample: sample, desk: desk)
+                }
+            } else if desk.paired && section == .chat {
+                Group {
+                    if let model = desk.chat {
+                        ChatBrowser(chat: model, desk: desk, navigate: { action in
+                            Task { await desk.chatRead(action) }
+                        }, admin: { section = .admin })
+                    } else {
+                        if let sent = desk.outgoing { SubmissionView(desk: desk, sent: sent) }
+                        ContentUnavailableView {
+                            Label(desk.chatError?.description ?? "Opening chat…", systemImage: "bubble.left")
+                        } description: {
+                            Text("Choose Refresh to reload chat or Admin to check your inbox.")
+                        }
+                    }
+                }.task(id: phase) {
+                    guard phase == .active else { return }
+                    while !Task.isCancelled {
+                        do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                        // Stop scheduling on blur, but let an in-flight request
+                        // finish: URL cancellation would look like a read failure.
+                        await Task { await desk.chatRead(.poll) }.value
+                    }
                 }
             } else if let title = desk.placeholder {
                 ContentUnavailableView {
@@ -104,6 +147,20 @@ private struct DeskView: View {
                 InboxView(inbox: inbox, sample: nil, desk: desk)
             }
         }
+    }
+
+    private func browseSample(_ action: ChatRead) {
+        do {
+            switch action {
+            case .employee(let id): try chat?.selectEmployee(id)
+            case .thread(let id): try chat?.selectThread(id)
+            case .moreEmployees: try chat?.moreEmployees()
+            case .moreThreads: try chat?.moreThreads()
+            case .moreHistory: try chat?.moreHistory()
+            case .poll, .start: return
+            }
+            sampleError = nil
+        } catch { sampleError = (error as? ChatError ?? .invalid).description }
     }
 }
 
