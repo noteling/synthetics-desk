@@ -121,6 +121,7 @@ struct SubmissionView: View {
 
     private var status: String {
         switch sent.state {
+        case .held: "Queue paused · not sent"
         case .pending: "Sending…"
         case .notSent: "Not sent. Copy your text before dismissing."
         case .rejected: "Request rejected. Copy your text before dismissing."
@@ -136,10 +137,16 @@ struct SubmissionView: View {
                 Text(sent.text).textSelection(.enabled).lineLimit(3)
             }
             Spacer()
+            if desk.queuedCount > 0 {
+                Text("\(desk.queuedCount) queued").font(.caption)
+            }
+            if sent.state == .held {
+                Button("Send queued") { Task { await desk.retrySubmission(sent.id) } }
+            }
             if sent.state == .unconfirmed {
                 Button("Retry identical message") { Task { await desk.retrySubmission(sent.id) } }
             }
-            if sent.state != .pending {
+            if sent.state != .pending && !desk.busy {
                 Button("Dismiss") { desk.dismissChat(sent.id) }
             }
         }.padding()

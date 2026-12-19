@@ -2,7 +2,7 @@ import Foundation
 
 public struct ChatSubmission: Identifiable {
     public enum State: Equatable {
-        case pending, notSent, rejected(Int), unconfirmed
+        case held, pending, notSent, rejected(Int), unconfirmed
         case accepted(thread: String, id: String)
     }
 

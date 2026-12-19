@@ -6,7 +6,8 @@ import Testing
     let cookie = "desk=" + String(repeating: "aa", count: 32)
     var status = 200
     var postStatus = 200
-    var duringSend: (() -> Void)?
+    var duringSend: (() async -> Void)?
+    var posts = [[String: Any]]()
     var change = false
     var interrupt: (() async -> Void)?
     var paths = [String]()
@@ -20,7 +21,10 @@ import Testing
         }
         switch url.path {
         case "/api/v1/chat/fern/send":
-            if request.httpMethod == "POST" { duringSend?() }
+            if request.httpMethod == "POST" {
+                posts.append(try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any])
+                if let action = duringSend { duringSend = nil; await action() }
+            }
             return reply(request.httpMethod == "GET" ? 200 : postStatus, Data((request.httpMethod == "GET"
                 ? #"{"nonce":"n","token":"t"}"#
                 : #"{"thread":"slack7","id":"a","receipt":"accepted"}"#).utf8))
@@ -178,10 +182,10 @@ import Testing
     await desk.compose(new)
     #expect(desk.draft(at: new).isEmpty)
     #expect(server.paths == ["/api/v1/chat/fern/threads","/api/v1/chat/fern/threads/slack7"])
-    #expect(desk.outgoing?.state == .accepted(thread: "slack7", id: "a"))
+    #expect(desk.outgoing == nil)
     await desk.chatRead(.moreThreads)
     await desk.chatRead(.thread("mail7"))
-    #expect(desk.outgoing != nil)
+    #expect(desk.outgoing == nil)
     await desk.chatRead(.thread("slack7"))
     await desk.chatRead(.moreHistory)
     #expect(desk.outgoing == nil)
@@ -224,8 +228,9 @@ import Testing
     #expect(desk.draft(at: target).isEmpty)
     desk.edit("second", at: current)
     await desk.compose(current)
-    #expect(desk.outgoing?.text == "second")
-    #expect(desk.outgoing?.thread == "slack7")
+    #expect(server.posts.last?["text"] as? String == "second")
+    #expect(server.posts.last?["thread"] as? String == "slack7")
+    #expect(desk.outgoing == nil)
 }
 
 @MainActor @Test func composeUnconfirmed() async throws {
@@ -248,8 +253,8 @@ import Testing
     #expect(desk.outgoing?.state == .unconfirmed)
     await desk.retrySubmission(sent.id)
     #expect(server.paths == ["/api/v1/chat/fern/threads","/api/v1/chat/fern/threads/slack7"])
-    #expect(desk.outgoing?.id == sent.id)
-    #expect(desk.outgoing?.state == .accepted(thread: "slack7", id: "a"))
+    #expect(server.posts.last?["request_id"] as? String == sent.id.uuidString)
+    #expect(desk.outgoing == nil)
 }
 
 @MainActor @Test func pollRecovery() async {
@@ -359,4 +364,105 @@ import Testing
     let before = requests
     await desk.openChat("again", port: "9898")
     #expect(requests == before)
+}
+
+@MainActor @Test func rapidComposer() async throws {
+    for status in [200, 503, 401] {
+        let server = Backend(), desk = server.desk
+        await desk.openChat("test", port: "9898")
+        await desk.chatRead(.thread(nil))
+        let target = try #require(desk.destination)
+        server.postStatus = status
+        server.duringSend = {
+            for text in ["second", " third "] {
+                desk.edit(text, at: target)
+                await desk.compose(target)
+                #expect(desk.draft(at: target).isEmpty)
+                #expect(server.posts.count == 1)
+            }
+            desk.edit("still typing", at: target)
+        }
+        desk.edit("first", at: target)
+        await desk.compose(target)
+        if status == 401 {
+            #expect(!desk.paired && desk.outgoing == nil)
+            #expect(desk.draft(at: target).isEmpty)
+            await desk.openChat("another", port: "9898")
+            let fresh = try #require(desk.destination)
+            server.postStatus = 200
+            desk.edit("fresh", at: fresh)
+            await desk.compose(fresh)
+            #expect(server.posts.compactMap { $0["text"] as? String } == ["first", "fresh"])
+            continue
+        }
+        if status == 503 {
+            #expect(server.posts.count == 1)
+            let failed = try #require(desk.outgoing)
+            #expect(failed.state == .unconfirmed)
+            server.postStatus = 200
+            await desk.retrySubmission(failed.id)
+            #expect(server.posts.dropFirst().first?["request_id"] as? String == failed.id.uuidString)
+        }
+        let posts = server.posts.suffix(3)
+        #expect(posts.compactMap { $0["text"] as? String } == ["first", "second", " third "])
+        #expect(Set(posts.compactMap { $0["request_id"] as? String }).count == 3)
+        #expect(posts.first?["thread"] is NSNull)
+        #expect(posts.compactMap { $0["thread"] as? String } == ["slack7", "slack7"])
+        #expect(desk.outgoing == nil)
+        let current = try #require(desk.destination)
+        #expect(desk.draft(at: current) == "still typing")
+    }
+}
+
+@MainActor @Test func queueAcrossPoll() async throws {
+    let server = Backend(), desk = server.desk
+    await desk.openChat("test", port: "9898")
+    let target = try #require(desk.destination)
+    desk.edit("one", at: target)
+    server.interrupt = {
+        #expect(desk.outgoing == nil)
+        desk.edit("two", at: target)
+        await desk.compose(target)
+        #expect(desk.draft(at: target).isEmpty)
+    }
+    await desk.compose(target)
+    #expect(server.posts.compactMap { $0["text"] as? String } == ["one", "two"])
+}
+
+@MainActor @Test func queueDismiss() async throws {
+    let server = Backend(), desk = server.desk
+    await desk.openChat("test", port: "9898")
+    let target = try #require(desk.destination)
+    desk.edit("one", at: target)
+    server.postStatus = 403
+    server.duringSend = {
+        desk.edit("two", at: target)
+        await desk.compose(target)
+    }
+    await desk.compose(target)
+    let failed = try #require(desk.outgoing)
+    desk.dismissChat(failed.id)
+    #expect(desk.outgoing?.text == "two")
+    #expect(desk.outgoing?.thread == "slack7")
+    #expect(server.posts.count == 1)
+}
+
+@MainActor @Test func queuePartialFailure() async throws {
+    let server = Backend(), desk = server.desk
+    await desk.openChat("test", port: "9898")
+    await desk.chatRead(.thread(nil))
+    let target = try #require(desk.destination)
+    desk.edit("one", at: target)
+    server.duringSend = {
+        desk.edit("two", at: target)
+        await desk.compose(target)
+        desk.edit("draft", at: target)
+        server.duringSend = { server.postStatus = 503 }
+    }
+    await desk.compose(target)
+    #expect(desk.outgoing?.state == .unconfirmed)
+    #expect(desk.outgoing?.thread == "slack7")
+    #expect(desk.chat?.thread?.id == "slack7")
+    let current = try #require(desk.destination)
+    #expect(desk.draft(at: current) == "draft")
 }

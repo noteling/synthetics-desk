@@ -44,7 +44,9 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     public private(set) var busy = false {
         didSet { if busy { readID = nil } }
     }
-    private var following = false
+    private var batchTarget: Destination?
+    private var queued = [String]()
+    public var queuedCount: Int { queued.count }
     private var drafts = [Destination: String]()
     private var pairing = UUID()
     private var readID: UUID?
@@ -240,7 +242,12 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     // Navigation can displace a poll, never vice versa. Exclusive operations
     // invalidate reads before suspension, including inbox and answer requests.
     public func chatRead(_ action: ChatRead) async {
-        guard paired, !busy, action == .start || chat != nil else { return }
+        guard !busy else { return }
+        await readChat(action)
+    }
+
+    private func readChat(_ action: ChatRead) async {
+        guard paired, action == .start || chat != nil else { return }
         if action == .poll && readID != nil { return }
         let id = UUID()
         readID = id
@@ -260,7 +267,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             chat = updated
             if let outgoing, let employee = updated.employee, let thread = updated.thread,
                updated.timeline.contains(where: { outgoing.matches($0, employee: employee.id, thread: thread.id) }) {
-                self.outgoing = nil
+                holdNext(after: outgoing, thread: thread.id)
             }
             chatError = nil
         } catch {
@@ -284,6 +291,8 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     private func clear() {
         pairing = UUID()
         drafts.removeAll()
+        queued.removeAll()
+        batchTarget = nil
         outgoing = nil
         editor = nil
         result = nil
@@ -301,22 +310,28 @@ extension DeskSession {
         guard paired, !busy, editor == nil, outgoing == nil,
               valid(employee), thread.map(valid) ?? true,
               ChatSubmission.allowed(text) else { return }
-        await submitChat(ChatSubmission(employee: employee, thread: thread, text: text), retry: false)
+        await drain(ChatSubmission(employee: employee, thread: thread, text: text))
     }
 
     public func dismissChat(_ id: UUID) {
-        guard !busy, outgoing?.id == id else { return }
+        guard !busy, let outgoing, outgoing.id == id else { return }
+        holdNext(after: outgoing, thread: outgoing.thread)
+    }
+
+    // A dismissal or a late history echo isn't consent to resume a stopped batch.
+    private func holdNext(after sent: ChatSubmission, thread: String?) {
         outgoing = nil
+        guard !queued.isEmpty else { return }
+        outgoing = ChatSubmission(employee: sent.employee, thread: thread, text: queued.removeFirst())
+        outgoing?.state = .held
     }
 
     public func retryChat() async {
-        guard paired, !busy, editor == nil, let outgoing, outgoing.state == .unconfirmed else { return }
-        await submitChat(outgoing, retry: true)
+        guard let outgoing, outgoing.state == .unconfirmed else { return }
+        await retrySubmission(outgoing.id)
     }
 
-    private func submitChat(_ submission: ChatSubmission, retry: Bool) async {
-        busy = true
-        defer { busy = false }
+    private func transmit(_ submission: ChatSubmission, retry: Bool) async {
         outgoing = submission
         outgoing?.state = .pending
         var request = URLRequest(url: URL(string: origin + "/api/v1/chat/" + submission.employee + "/send")!)
@@ -391,41 +406,61 @@ extension DeskSession {
     public func draft(at target: Destination) -> String { drafts[target] ?? "" }
 
     public var canCompose: Bool {
-        guard !busy, !following, editor == nil else { return false }
-        if case .accepted = outgoing?.state { return true }
+        guard paired, editor == nil else { return false }
+        if busy {
+            return batchTarget != nil && destination == batchTarget &&
+                (outgoing == nil || outgoing?.state == .pending)
+        }
         return outgoing == nil
     }
 
     public func compose(_ target: Destination) async {
         let text = draft(at: target)
-        guard target == destination, canCompose,
-              ChatSubmission.allowed(text) else { return }
-        outgoing = nil
+        guard target == destination, canCompose, valid(target.employee),
+              target.thread.map(valid) ?? true, ChatSubmission.allowed(text) else { return }
         drafts[target] = nil
-        await sendChat(employee: target.employee, thread: target.thread, text: text)
-        await refreshSubmission()
+        if busy {
+            queued.append(text)
+            return
+        }
+        await drain(ChatSubmission(employee: target.employee, thread: target.thread, text: text))
     }
 
     public func retrySubmission(_ id: UUID) async {
-        guard outgoing?.id == id, outgoing?.state == .unconfirmed, !busy else { return }
-        await retryChat()
-        await refreshSubmission()
+        guard paired, !busy, editor == nil, let outgoing, outgoing.id == id,
+              outgoing.state == .unconfirmed || outgoing.state == .held else { return }
+        await drain(outgoing)
     }
 
-    private func refreshSubmission() async {
-        guard let sent = outgoing, let target = destination else { return }
-        following = true
-        defer { following = false }
-        await chatRead(.poll)
-        if readID == nil, target == destination, target.employee == sent.employee, target.thread == nil,
-           sent.thread == nil, case .accepted(let thread, _) = sent.state,
-           chat?.threads?.rows.contains(where: { $0.id == thread }) == true {
-            await chatRead(.thread(thread))
-            if let current = destination, current.pairing == target.pairing,
-               current.employee == sent.employee, current.thread == thread,
-               drafts[current] == nil {
-                drafts[current] = drafts.removeValue(forKey: target)
+    // Only one batch owns the wire. A new conversation's followers inherit
+    // the accepted thread, never another null thread or a later selection.
+    private func drain(_ first: ChatSubmission) async {
+        busy = true
+        defer { batchTarget = nil; busy = false }
+        if let target = destination, target.employee == first.employee, target.thread == first.thread {
+            batchTarget = target
+        }
+        var next = first
+        while true {
+            await transmit(next, retry: next.state == .unconfirmed)
+            guard case .accepted(let thread, _) = outgoing?.state else {
+                if paired { await refreshBatch(thread: next.thread) }
+                return
             }
+            outgoing = nil
+            if queued.isEmpty { await refreshBatch(thread: thread) }
+            guard paired, !queued.isEmpty else { return }
+            next = ChatSubmission(employee: first.employee, thread: thread, text: queued.removeFirst())
+        }
+    }
+
+    private func refreshBatch(thread: String?) async {
+        await readChat(.poll)
+        guard let thread, let target = batchTarget, target == destination, target.thread == nil,
+              chat?.threads?.rows.contains(where: { $0.id == thread }) == true else { return }
+        await readChat(.thread(thread))
+        if let current = destination, current.thread == thread, drafts[current] == nil {
+            drafts[current] = drafts.removeValue(forKey: target)
         }
     }
 }

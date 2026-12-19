@@ -39,7 +39,7 @@ import Testing
     await desk.sendChat(employee: "e", thread: nil, text: "other")
     wire.status = 200
     await desk.retryChat()
-    #expect(desk.outgoing?.state == .accepted(thread: "t", id: "m"))
+    #expect(desk.outgoing == nil)
     await desk.retryChat()
     #expect(wire.calls.map(\.httpMethod) == ["GET","POST","GET","POST"])
     for (i, request) in wire.calls.enumerated() {
@@ -59,6 +59,7 @@ import Testing
     }
     desk.dismissChat(first.id)
     #expect(desk.outgoing == nil)
+    wire.status = 503
     await desk.sendChat(employee: "e", thread: nil, text: "next")
     desk.dismissChat(first.id)
     #expect(desk.outgoing != nil)
@@ -78,7 +79,7 @@ import Testing
     await desk.sendChat(employee: "e", thread: "?", text: "x")
     #expect(wire.calls.isEmpty)
     await desk.sendChat(employee: "e", thread: "t", text: limit)
-    #expect(desk.outgoing?.state == .accepted(thread: "t", id: "m"))
+    #expect(desk.outgoing == nil)
     let body = try #require(wire.calls.last?.httpBody)
     let json = try #require(try JSONSerialization.jsonObject(with: body) as? [String: String])
     #expect(json["thread"] == "t")

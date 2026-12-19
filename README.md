@@ -126,7 +126,11 @@ Paired chat requires an engine with [direct chat](CHAT.md) enabled. If
 unavailable, choose **Admin** to keep using the inbox. Select an employee,
 pick a thread or choose **New**, type up to 8192 UTF-8 bytes, then **Send**.
 A message is not a tracked answer. Stored means accepted, not read.
-You can type the next message while sending and send again after acceptance. For an unconfirmed send, check history
+Send again while a message is pending to queue more in order. Accepted
+messages clear automatically. A failure pauses the queue. Dismiss only
+the current message, then choose **Send queued** to resume (check the
+destination first, especially for a new conversation). Disconnecting or
+session expiry clears unsent messages. For an unconfirmed send, check history
 first; **Retry identical message** uses the original request ID. Dismiss
 does not recall a message, and sending again as new may duplicate it.
 Drafts and retries live only in memory for this pairing. The active thread
