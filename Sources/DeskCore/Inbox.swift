@@ -36,6 +36,7 @@ public struct Item: Decodable, Identifiable, Equatable {
     }
 
     public let id, employee, home, title: String
+    public private(set) var employee_id: String?
     public let timestamp: String?
     public let ref: Reference
     public let waiting_for, since, wake_at: String?

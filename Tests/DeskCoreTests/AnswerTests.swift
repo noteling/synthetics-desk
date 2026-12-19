@@ -324,3 +324,68 @@ import Testing
     #expect(next.blockers == (try BlockerSnapshot.sample()).rows(.all))
     #expect(next.worth_noticing.isEmpty && next.you_could.isEmpty && next.needs_you.isEmpty)
 }
+
+@MainActor private func cardFixture(_ rows: [(String, String?)], suggestion: Bool = false) throws -> Server {
+    let server = try Server()
+    let id = server.sample.question.question_id
+    let entries = rows.enumerated().map { index, pair -> [String: Any] in
+        var row: [String: Any] = ["id":"row-\(index)", "employee":"Fern", "home":pair.0,
+                                  "title":"Report date?", "ref":["kind":"question", "id":id]]
+        row["employee_id"] = pair.1
+        return row
+    }
+    server.snapshot = try JSONSerialization.data(withJSONObject: [
+        "needs_you": suggestion ? [] : entries, "you_could": suggestion ? entries : [],
+        "worth_noticing": [], "blockers": []
+    ])
+    return server
+}
+
+@MainActor @Test func explicitPinBinding() async throws {
+    let server = try cardFixture([("fern",nil),("south","ash"),("east","ash"),("../bad","ash")])
+    let desk = await server.connect()
+    #expect(desk.pins(for: "fern").isEmpty)
+    #expect(desk.pins(for: "ash").compactMap { $0.item?.home } == ["south","east"])
+    let suggestions = try await cardFixture([("south","ash")], suggestion: true).connect()
+    #expect(suggestions.pins(for: "ash").isEmpty)
+    let duplicate = try await cardFixture([("south","ash"),("south","fern")]).connect()
+    #expect(duplicate.pins(for: "ash").isEmpty)
+    #expect(duplicate.pins(for: "fern").isEmpty)
+}
+
+@MainActor @Test func missingNotAnswered() async throws {
+    let server = try cardFixture([("south","ash")])
+    let desk = await server.connect()
+    let first = try #require(desk.pins(for: "ash").first)
+    server.status = 404
+    server.snapshot = try cardFixture([]).snapshot
+    await desk.open(try #require(first.item))
+    let stale = try #require(desk.pins(for: "ash").first)
+    #expect(stale.id == first.id)
+    #expect(stale.item == nil)
+    server.snapshot = try cardFixture([("south","ash")]).snapshot
+    await desk.refresh()
+    #expect(desk.pins(for: "ash").first?.item == first.item)
+    server.inboxStatus = 401
+    await desk.refresh()
+    #expect(desk.pins(for: "ash").isEmpty)
+}
+
+@MainActor @Test func receiptRemovesOnlyMatchingPin() async throws {
+    let server = try cardFixture([("south","ash"),("east","ash")])
+    let desk = await server.connect()
+    await desk.open(try #require(desk.inbox?.needs_you.first))
+    let editor = try #require(desk.editor)
+    server.body = try JSONEncoder().encode(server.sample.receipt)
+    server.status = 503
+    await desk.answer(editor, "Monday")
+    #expect(desk.pins(for: "ash").count == 2)
+    server.status = 200
+    await desk.retry(editor)
+    desk.close()
+    await desk.refresh()
+    #expect(desk.pins(for: "ash").compactMap { $0.item?.home } == ["east"])
+    desk.disconnect()
+    await desk.pair("again")
+    #expect(desk.pins(for: "ash").count == 2)
+}

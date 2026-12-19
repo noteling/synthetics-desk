@@ -52,7 +52,14 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     private var readID: UUID?
     public private(set) var chat: Conversations?
     public private(set) var chatError: ChatError?
-    public private(set) var inbox: Inbox?
+    private var pinBoard = PinBoard()
+    public func pins(for employee: String) -> [QuestionPin] {
+        pinBoard.rows.filter { $0.employee == employee }
+    }
+
+    public private(set) var inbox: Inbox? {
+        didSet { pinBoard.update(inbox) }
+    }
     public private(set) var message: String?
 
     typealias Send = @MainActor (URLRequest) async throws -> (Data, HTTPURLResponse)
@@ -144,6 +151,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         public let id = UUID()
         public let itemID: String
         public let question: Question
+        fileprivate let key: QuestionPin.ID
         fileprivate let url: URL
     }
 
@@ -183,7 +191,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
                   !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
               }) else { return }
         message = nil
-        editor = Editor(itemID: item.id, question: question, url: url)
+        editor = Editor(itemID: item.id, question: question, key: .init(item), url: url)
     }
 
     public func close() {
@@ -217,6 +225,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             return
         }
         let reply = Reply(status: response.statusCode, body: data, submitted: bytes)
+        if case .received = reply { pinBoard.accept(target.key) }
         if reply == .refresh {
             await refreshAfterClosure()
         } else if reply == .pairAgain {
@@ -289,6 +298,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     }
 
     private func clear() {
+        pinBoard = PinBoard()
         pairing = UUID()
         drafts.removeAll()
         queued.removeAll()
