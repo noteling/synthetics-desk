@@ -101,7 +101,7 @@ struct ChatBrowser: View {
 
     private func transcript(_ person: ChatEmployee) -> some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 16) {
+            LazyVStack(alignment: .leading, spacing: 6) {
                 if chat.history?.older != nil {
                     Button("Show older") { navigate(.moreHistory) }
                 }
@@ -109,26 +109,11 @@ struct ChatBrowser: View {
                     Text("No messages yet")
                         .foregroundStyle(.secondary)
                 }
-                ForEach(chat.timeline) { message in
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack {
-                            Text(message.direction == .human ? "You" : person.name).font(.headline)
-                            if chat.replyBadges.contains(message.id) {
-                                Text("New reply").font(.caption).foregroundStyle(.secondary)
-                                    .padding(.horizontal, 6).background(.quaternary, in: Capsule())
-                            }
-                        }
-                        MessageBody(text: message.text)
-                        Text("\(message.channel) · \(message.time) · \(message.receipt.rawValue)")
-                            .font(.caption).foregroundStyle(.secondary)
-                        switch message.kind {
-                        case .question:
-                            Button("Check Admin → Needs you") { admin() }
-                        case .approval: Text("Approval · Use the web desk.")
-                        case .attachment: Text("Media unavailable")
-                        case .message: EmptyView()
-                        }
-                    }
+                let rows = chat.timeline
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, message in
+                    ChatBubble(message: message, previous: index == 0 ? nil : rows[index - 1].direction,
+                               next: index + 1 < rows.count ? rows[index + 1].direction : nil,
+                               name: person.name, newReply: chat.replyBadges.contains(message.id), admin: admin)
                 }
             }.padding()
         }
