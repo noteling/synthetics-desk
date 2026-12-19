@@ -140,3 +140,14 @@ Paired GET /api/v1/chat/employees/{id}/typing supplies a fresh nonce and
 token per signal. POST the same path with Origin, Cookie, X-Desk-Nonce,
 X-Desk-Token and application/json `{"typing":true}` or `{"typing":false}`
 for 204. No retry; a 401 ends the pairing. Reply timing is server policy.
+
+### Client delivery, not human read
+
+Only employee message rows with explicit `display_ack:true` qualify. When
+the message body intersects the active chat viewport, Desk gets a fresh
+nonce and token from paired GET /api/v1/chat/{employee}/display. POST
+to the same path with Cookie, Origin and JSON `{nonce,token,id}`. Only a
+200 with matching id and receipt "delivered" confirms delivery. A 401
+ends pairing; on 404 request a timeline refresh. No retry loop or resend.
+A later display can try an unconfirmed receipt again. Polls, notifications
+and local unread indicators alone never acknowledge delivery.

@@ -57,6 +57,10 @@ public struct ChatMessage: Decodable, Identifiable, Equatable {
     public let receipt: Receipt
     public let parent: String?
     public let request_id: UUID?
+    public private(set) var display_ack: Bool?
+    public var requiresDisplay: Bool {
+        direction == .employee && kind == .message && display_ack == true
+    }
 }
 
 func valid(_ token: String) -> Bool {
