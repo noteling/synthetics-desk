@@ -29,10 +29,21 @@ public struct ChatEmployee: Decodable, Identifiable, Equatable {
     public enum Route: String, Decodable { case configured, unavailable }
     public let id, name: String
     public let route: Route
-}
+    private struct Processing: Decodable, Equatable {
+        let state, message_id: String
+        let started_at: String?
+    }
+    private let processing: Processing?
 
-public struct ChatThread: Decodable, Identifiable, Equatable {
-    public let id, channel, latest, title: String
+    public func typing(at now: Date) -> String? {
+        guard let processing, ["queued", "running"].contains(processing.state) else { return nil }
+        let label = name + " is typing…"
+        guard processing.state == "running", let raw = processing.started_at else { return label }
+        let parser = ISO8601DateFormatter()
+        if raw.contains(".") { parser.formatOptions.insert(.withFractionalSeconds) }
+        guard let start = parser.date(from: raw), now.timeIntervalSince(start) >= 60 else { return label }
+        return label + " · working for \(Int(now.timeIntervalSince(start) / 60))m"
+    }
 }
 
 public struct ChatMessage: Decodable, Identifiable, Equatable {
@@ -77,6 +88,7 @@ public struct ChatPage<Row: Identifiable & Decodable> where Row.ID == String {
         rows = page.rows + rows.filter { !fresh.contains($0.id) }
     }
 
+    private(set) var pageCount = 0
     private var seen = Set<String>()
     public private(set) var rows = [Row]()
     public private(set) var older: String?
@@ -103,8 +115,9 @@ public struct ChatPage<Row: Identifiable & Decodable> where Row.ID == String {
                 throw ChatError.invalid
             }
         }
+        pageCount += 1
         older = page.older
-        // An older thread can become active before we reach its old position.
+        // A poll can overlap rows not yet loaded from the original snapshot.
         let visible = Set(rows.map(\.id))
         snapshotIDs.formUnion(page.rows.map(\.id))
         rows += page.rows.filter { !visible.contains($0.id) }
@@ -134,11 +147,7 @@ public struct ChatSample {
         try ChatPage(path: "/api/v1/chat/employees", using: read)
     }
 
-    public func threads(_ employee: String) throws -> ChatPage<ChatThread> {
-        try ChatPage(path: "/api/v1/chat/\(employee)/threads", using: read)
-    }
-
-    public func history(_ employee: String, _ thread: String) throws -> ChatPage<ChatMessage> {
-        try ChatPage(path: "/api/v1/chat/\(employee)/threads/\(thread)", using: read)
+    public func history(_ employee: String) throws -> ChatPage<ChatMessage> {
+        try ChatPage(path: "/api/v1/chat/\(employee)/timeline", using: read)
     }
 }

@@ -1,0 +1,98 @@
+import DeskCore
+import SwiftUI
+
+struct MessageBody: View {
+    let text: String
+    var body: some View {
+        Text(Markdown.render(text)).textSelection(.enabled)
+    }
+}
+
+final class DraftView: NSTextView {
+    var changed: (String) -> Void = { _ in }
+    var send: () -> Void = {}
+    private let localUndo = UndoManager()
+    override var undoManager: UndoManager? { localUndo }
+
+    override func didChangeText() {
+        super.didChangeText()
+        changed(string)
+    }
+
+    private func apply(_ action: ComposerAction) {
+        switch action {
+        case .send: send()
+        case .inputMethod: break
+        case let .replace(range, replacement, selected):
+            insertText(replacement, replacementRange: range)
+            setSelectedRange(selected)
+            scrollRangeToVisible(selected)
+        }
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if window?.firstResponder === self, !hasMarkedText(), modifiers == .command,
+           let key = event.charactersIgnoringModifiers, key == "b" || key == "i" {
+            apply(Markdown.wrap(string, selection: selectedRange(), marker: key == "b" ? "**" : "*"))
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        guard event.keyCode == 36 || event.keyCode == 76 else { return super.keyDown(with: event) }
+        let action = Markdown.enter(string, selection: selectedRange(),
+                                    shift: event.modifierFlags.contains(.shift), marked: hasMarkedText())
+        if action == .inputMethod { return super.keyDown(with: event) }
+        apply(action)
+    }
+}
+
+struct Composer: NSViewRepresentable {
+    @Binding var text: String
+    let maximum: CGFloat
+    let send: () -> Void
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        let view = DraftView()
+        view.isRichText = false
+        view.allowsUndo = true
+        view.isAutomaticQuoteSubstitutionEnabled = false
+        view.isAutomaticDashSubstitutionEnabled = false
+        view.isAutomaticTextReplacementEnabled = false
+        view.isAutomaticLinkDetectionEnabled = false
+        view.font = .systemFont(ofSize: 14)
+        view.textContainerInset = NSSize(width: 4, height: 8)
+        view.isHorizontallyResizable = false
+        view.isVerticallyResizable = true
+        view.autoresizingMask = [.width]
+        view.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
+        view.textContainer?.widthTracksTextView = true
+        view.setAccessibilityLabel("Message")
+        scroll.documentView = view
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        guard let view = scroll.documentView as? DraftView else { return }
+        view.changed = { text = $0 }
+        view.send = send
+        if !view.hasMarkedText(), view.string != text {
+            view.string = text
+            view.undoManager?.removeAllActions()
+            view.setSelectedRange(NSRange(location: text.utf16.count, length: 0))
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
+        guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
+        let size = NSSize(width: max(1, width - 34), height: CGFloat.greatestFiniteMagnitude)
+        let bounds = (text + " " as NSString).boundingRect(with: size,
+            options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: NSFont.systemFont(ofSize: 14)])
+        return CGSize(width: width, height: max(88, min(maximum, ceil(bounds.height) + 18)))
+    }
+}

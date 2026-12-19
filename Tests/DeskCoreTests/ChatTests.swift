@@ -7,21 +7,17 @@ import Testing
     let roster = try sample.employees()
     #expect(roster.rows.map(\.name) == ["Fern", "Ash"])
     #expect(roster.rows.first?.route == .unavailable)
-    #expect(try sample.threads("ash").rows.isEmpty)
-    var threads = try sample.threads("fern")
-    #expect(threads.rows.map(\.id) == ["slack7"])
-    try threads.more(using: sample.read)
-    #expect(threads.rows.map(\.id) == ["slack7", "mail7"])
-    #expect(threads.older == nil)
-    #expect(try sample.history("fern", "mail7").rows.first?.channel == "Email")
-    var history = try sample.history("fern", "slack7")
+    #expect(try sample.history("ash").rows.isEmpty)
+    var history = try sample.history("fern")
+    #expect(history.path == "/api/v1/chat/fern/timeline")
     #expect(history.rows.first?.kind == .question)
     #expect(history.rows.first?.receipt == .unavailable)
     #expect(history.rows.first?.parent == "a")
     try history.more(using: sample.read)
-    #expect(history.rows.map(\.id) == ["b", "a"])
+    #expect(history.rows.map(\.id) == ["b", "a", "c"])
+    #expect(history.rows.last?.channel == "Email")
     #expect(history.rows.last?.direction == .human)
-    #expect(history.rows.last?.text == "Which day?")
+    #expect(history.rows[1].text == "Which day?")
     #expect(history.older == nil)
 }
 
@@ -37,35 +33,35 @@ import Testing
 
 @Test func pageIsolation() throws {
     let sample = try ChatSample.load()
-    var page = try sample.threads("fern")
-    let path = "/api/v1/chat/fern/threads"
+    var page = try sample.history("fern")
+    let path = "/api/v1/chat/fern/timeline"
     #expect(page.path == path)
     let first = try sample.read(path)
-    let older = try sample.read(path + "?older=t1")
+    let older = try sample.read(path + "?older=h1")
     func reject(_ data: Data) {
         #expect(throws: ChatError.invalid) { try page.more { _ in data } }
-        #expect(page.rows.map(\.id) == ["slack7"])
-        #expect(page.older == "t1")
+        #expect(page.rows.map(\.id) == ["b"])
+        #expect(page.older == "h1")
     }
     func changed(_ data: Data, _ from: String, _ to: String) -> Data {
         Data(String(decoding: data, as: UTF8.self).replacingOccurrences(of: from, with: to).utf8)
     }
     reject(first)
-    reject(changed(older, "mail7", "slack7"))
+    reject(changed(older, #""c""#, #""b""#))
     reject(changed(older, "fern", "ash"))
-    reject(changed(older, "t1", "t2"))
-    reject(changed(older, "mail7", "../"))
-    reject(changed(older, "null", "\"t1\""))
+    reject(changed(older, "h1", "t2"))
+    reject(changed(older, #""c""#, #""../""#))
+    reject(changed(older, "null", "\"h1\""))
     reject(changed(older, "null", "\"?bad\""))
     reject(Data())
     #expect(throws: ChatError.invalid) {
-        _ = try ChatPage<ChatThread>(path: path) { _ in changed(first, "slack7", "") }
+        _ = try ChatPage<ChatMessage>(path: path) { _ in changed(first, #""b""#, #""""#) }
     }
     #expect(throws: ChatError.invalid) {
-        _ = try ChatPage<ChatThread>(path: path) { _ in changed(first, "slack7", "é") }
+        _ = try ChatPage<ChatMessage>(path: path) { _ in changed(first, #""b""#, #""é""#) }
     }
     #expect(throws: ChatError.invalid) {
-        _ = try ChatPage<ChatThread>(path: path) { _ in changed(first, "slack7", String(repeating: "a", count: 257)) }
+        _ = try ChatPage<ChatMessage>(path: path) { _ in changed(first, #""b""#, "\"" + String(repeating: "a", count: 257) + "\"") }
     }
 }
 
@@ -84,6 +80,6 @@ import Testing
     #expect(throws: ChatError.disabled) { try page.more { _ in throw ChatError.disabled } }
     #expect(page.older == "next")
     let sample = try ChatSample.load()
-    var end = try sample.threads("ash")
+    var end = try sample.history("ash")
     try end.more { _ in throw ChatError.invalid }
 }

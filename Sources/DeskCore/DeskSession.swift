@@ -319,9 +319,9 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             }
             guard readID == id else { return }
             chat = updated
-            if let outgoing, let employee = updated.employee, let thread = updated.thread,
-               updated.timeline.contains(where: { outgoing.matches($0, employee: employee.id, thread: thread.id) }) {
-                holdNext(after: outgoing, thread: thread.id)
+            if let outgoing, let employee = updated.employee,
+               updated.timeline.contains(where: { outgoing.matches($0, employee: employee.id) }) {
+                holdNext(after: outgoing, thread: outgoing.thread)
             }
             chatError = nil
         } catch {
@@ -433,13 +433,13 @@ extension DeskSession {
 }
 
 extension ChatSubmission {
-    func matches(_ row: ChatMessage, employee: String, thread: String) -> Bool {
+    func matches(_ row: ChatMessage, employee: String) -> Bool {
         guard self.employee == employee, row.direction == .human else { return false }
         switch state {
-        case .accepted(let target, let message):
-            return target == thread && message == row.id
+        case .accepted(_, let message):
+            return message == row.id
         case .unconfirmed:
-            return (self.thread == nil || self.thread == thread) && row.request_id == id
+            return row.request_id == id
         default: return false
         }
     }
@@ -449,12 +449,11 @@ extension DeskSession {
     public struct Destination: Hashable {
         fileprivate let pairing: UUID
         fileprivate let employee: String
-        fileprivate let thread: String?
     }
 
     public var destination: Destination? {
         guard let employee = chat?.employee else { return nil }
-        return Destination(pairing: pairing, employee: employee.id, thread: chat?.thread?.id)
+        return Destination(pairing: pairing, employee: employee.id)
     }
 
     public func edit(_ text: String, at target: Destination) {
@@ -476,13 +475,13 @@ extension DeskSession {
     public func compose(_ target: Destination) async {
         let text = draft(at: target)
         guard target == destination, canCompose, valid(target.employee),
-              target.thread.map(valid) ?? true, ChatSubmission.allowed(text) else { return }
+              ChatSubmission.allowed(text) else { return }
         drafts[target] = nil
         if busy {
             queued.append(text)
             return
         }
-        await drain(ChatSubmission(employee: target.employee, thread: target.thread, text: text))
+        await drain(ChatSubmission(employee: target.employee, thread: nil, text: text))
     }
 
     public func retrySubmission(_ id: UUID) async {
@@ -491,35 +490,25 @@ extension DeskSession {
         await drain(outgoing)
     }
 
-    // Only one batch owns the wire. A new conversation's followers inherit
+    // Only one batch owns the wire. Queued followers inherit
     // the accepted thread, never another null thread or a later selection.
     private func drain(_ first: ChatSubmission) async {
         busy = true
         defer { batchTarget = nil; busy = false }
-        if let target = destination, target.employee == first.employee, target.thread == first.thread {
+        if let target = destination, target.employee == first.employee {
             batchTarget = target
         }
         var next = first
         while true {
             await transmit(next, retry: next.state == .unconfirmed)
             guard case .accepted(let thread, _) = outgoing?.state else {
-                if paired { await refreshBatch(thread: next.thread) }
+                if paired { await readChat(.poll) }
                 return
             }
             outgoing = nil
-            if queued.isEmpty { await refreshBatch(thread: thread) }
+            if queued.isEmpty { await readChat(.poll) }
             guard paired, !queued.isEmpty else { return }
             next = ChatSubmission(employee: first.employee, thread: thread, text: queued.removeFirst())
-        }
-    }
-
-    private func refreshBatch(thread: String?) async {
-        await readChat(.poll)
-        guard let thread, let target = batchTarget, target == destination, target.thread == nil,
-              chat?.threads?.rows.contains(where: { $0.id == thread }) == true else { return }
-        await readChat(.thread(thread))
-        if let current = destination, current.thread == thread, drafts[current] == nil {
-            drafts[current] = drafts.removeValue(forKey: target)
         }
     }
 }

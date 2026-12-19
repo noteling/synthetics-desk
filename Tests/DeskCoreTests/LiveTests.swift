@@ -53,26 +53,18 @@ import Testing
     #expect(server.paths.isEmpty)
     await desk.pair("test", port: "9898")
     await desk.chatRead(.start)
-    #expect(desk.chat?.thread?.id == "slack7")
+    #expect(desk.chat?.history?.path == "/api/v1/chat/fern/timeline")
     await desk.chatRead(.moreHistory)
-    await desk.chatRead(.moreThreads)
     server.paths.removeAll()
     await desk.chatRead(.poll)
-    #expect(server.paths == ["/api/v1/chat/fern/threads","/api/v1/chat/fern/threads/slack7"])
-    #expect(desk.chat?.timeline.map(\.id) == ["a","b"])
+    #expect(server.paths == ["/api/v1/chat/fern/timeline", "/api/v1/chat/employees"])
+    #expect(desk.chat?.timeline.map(\.id) == ["c","a","b"])
     server.change = true
     await desk.chatRead(.poll)
-    #expect(desk.chat?.timeline.map(\.text) == ["Which day?", "Would Friday work?"])
+    #expect(desk.chat?.timeline.map(\.text) == ["Attachment not shown", "Which day?", "Would Friday work?"])
     #expect(desk.chat?.history?.older == nil)
-    await desk.chatRead(.thread("mail7"))
-    #expect(desk.chat?.timeline.first?.id == "c")
-    await desk.chatRead(.thread(nil))
-    #expect(desk.chat?.history == nil)
-    await desk.chatRead(.poll)
-    #expect(desk.chat?.thread == nil)
     await desk.chatRead(.employee("ash"))
-    #expect(desk.chat?.threads?.rows.isEmpty == true)
-    #expect(desk.chat?.history == nil)
+    #expect(desk.chat?.history?.rows.isEmpty == true)
     desk.disconnect()
     #expect(desk.chat == nil)
 }
@@ -100,7 +92,7 @@ import Testing
     server.interrupt = { await desk.chatRead(.employee("ash")) }
     await desk.chatRead(.poll)
     #expect(desk.chat?.employee?.id == "ash")
-    #expect(desk.chat?.history == nil)
+    #expect(desk.chat?.history?.rows.isEmpty == true)
     for code in [200,401] {
         server.status = code
         server.interrupt = {
@@ -127,8 +119,7 @@ import Testing
     await desk.chatRead(.employee("../"))
     #expect(server.paths.count == count && desk.chatError == .invalid)
     await desk.chatRead(.start)
-    await desk.chatRead(.thread("../"))
-    #expect(server.paths.count == count + 3 && desk.chatError == .invalid)
+    #expect(server.paths.count == count + 2 && desk.chatError == nil)
 }
 
 @MainActor @Test func liveDisconnectDuringRead() async {
@@ -146,17 +137,12 @@ import Testing
     await desk.chatRead(.start)
     let first = try #require(desk.destination)
     desk.edit("thread", at: first)
-    await desk.chatRead(.thread(nil))
-    let new = try #require(desk.destination)
-    #expect(desk.draft(at: new).isEmpty)
-    desk.edit("new", at: new)
     await desk.chatRead(.employee("ash"))
     let ash = try #require(desk.destination)
     #expect(desk.draft(at: ash).isEmpty)
     await desk.compose(first)
     #expect(desk.outgoing == nil)
     #expect(desk.draft(at: first) == "thread")
-    #expect(desk.draft(at: new) == "new")
     server.status = 401
     await desk.chatRead(.poll)
     #expect(desk.draft(at: first).isEmpty)
@@ -172,7 +158,6 @@ import Testing
     let server = Backend(), desk = server.desk
     await desk.pair("test", port: "9898")
     await desk.chatRead(.start)
-    await desk.chatRead(.thread(nil))
     let new = try #require(desk.destination)
     desk.edit("   ", at: new)
     await desk.compose(new)
@@ -181,12 +166,8 @@ import Testing
     server.paths.removeAll()
     await desk.compose(new)
     #expect(desk.draft(at: new).isEmpty)
-    #expect(server.paths == ["/api/v1/chat/fern/threads","/api/v1/chat/fern/threads/slack7"])
+    #expect(server.paths == ["/api/v1/chat/fern/timeline", "/api/v1/chat/employees"])
     #expect(desk.outgoing == nil)
-    await desk.chatRead(.moreThreads)
-    await desk.chatRead(.thread("mail7"))
-    #expect(desk.outgoing == nil)
-    await desk.chatRead(.thread("slack7"))
     await desk.chatRead(.moreHistory)
     #expect(desk.outgoing == nil)
 }
@@ -194,30 +175,28 @@ import Testing
 @Test func composeMatch() throws {
     var sent = ChatSubmission(employee: "fern", thread: "slack7", text: "Which day?")
     let sample = try ChatSample.load()
-    var page = try sample.history("fern", "slack7")
+    var page = try sample.history("fern")
     try page.more(using: sample.read)
     let row = page.rows[1]
     sent.state = .accepted(thread: "slack7", id: "a")
-    #expect(sent.matches(row, employee: "fern", thread: "slack7"))
-    #expect(!sent.matches(row, employee: "ash", thread: "slack7"))
-    #expect(!sent.matches(row, employee: "fern", thread: "mail7"))
+    #expect(sent.matches(row, employee: "fern"))
+    #expect(!sent.matches(row, employee: "ash"))
     sent.state = .accepted(thread: "slack7", id: "b")
-    #expect(!sent.matches(row, employee: "fern", thread: "slack7"))
-    #expect(!sent.matches(page.rows[0], employee: "fern", thread: "slack7"))
+    #expect(!sent.matches(row, employee: "fern"))
+    #expect(!sent.matches(page.rows[0], employee: "fern"))
     sent.state = .unconfirmed
-    #expect(!sent.matches(row, employee: "fern", thread: "slack7"))
+    #expect(!sent.matches(row, employee: "fern"))
     let echo = ChatMessage(id: "z", time: "", text: sent.text, channel: "Desk",
                            direction: .human, kind: .message, receipt: .accepted,
                            parent: nil, request_id: sent.id)
-    #expect(sent.matches(echo, employee: "fern", thread: "slack7"))
-    #expect(!sent.matches(echo, employee: "fern", thread: "mail7"))
+    #expect(sent.matches(echo, employee: "fern"))
+    #expect(!sent.matches(echo, employee: "ash"))
 }
 
 @MainActor @Test func composeWhilePending() async throws {
     let server = Backend(), desk = server.desk
     await desk.pair("test", port: "9898")
     await desk.chatRead(.start)
-    await desk.chatRead(.thread(nil))
     let target = try #require(desk.destination)
     desk.edit("first", at: target)
     server.duringSend = { desk.edit("next", at: target) }
@@ -225,11 +204,11 @@ import Testing
     server.duringSend = nil
     let current = try #require(desk.destination)
     #expect(desk.draft(at: current) == "next")
-    #expect(desk.draft(at: target).isEmpty)
+    #expect(current == target)
     desk.edit("second", at: current)
     await desk.compose(current)
     #expect(server.posts.last?["text"] as? String == "second")
-    #expect(server.posts.last?["thread"] as? String == "slack7")
+    #expect(server.posts.last?["thread"] is NSNull)
     #expect(desk.outgoing == nil)
 }
 
@@ -252,7 +231,7 @@ import Testing
     await desk.retrySubmission(UUID())
     #expect(desk.outgoing?.state == .unconfirmed)
     await desk.retrySubmission(sent.id)
-    #expect(server.paths == ["/api/v1/chat/fern/threads","/api/v1/chat/fern/threads/slack7"])
+    #expect(server.paths == ["/api/v1/chat/fern/timeline", "/api/v1/chat/employees"])
     #expect(server.posts.last?["request_id"] as? String == sent.id.uuidString)
     #expect(desk.outgoing == nil)
 }
@@ -264,7 +243,7 @@ import Testing
     await desk.chatRead(.moreHistory)
     server.status = 503
     await desk.chatRead(.poll)
-    #expect(desk.chat?.timeline.map(\.id) == ["a","b"])
+    #expect(desk.chat?.timeline.map(\.id) == ["c","a","b"])
     #expect(desk.chatError == .unavailable)
     server.status = 200
     await desk.chatRead(.poll)
@@ -274,39 +253,15 @@ import Testing
     #expect(desk.chat == nil)
 }
 
-@MainActor @Test func pollPromotion() async throws {
-    let sample = try ChatSample.load()
-    let start = try await Conversations.load(.start, from: nil) { try sample.read($0) }
-    let next = try await Conversations.load(.poll, from: start) { path in
-        let data = try sample.read(path)
-        if path.hasSuffix("/threads") {
-            var json = try JSONSerialization.jsonObject(with: data) as! [String: Any]
-            var rows = json["rows"] as! [[String: Any]]
-            rows.insert(rows[0], at: 0)
-            rows[0]["id"] = "mail7"
-            rows[0]["title"] = "Promoted"
-            json["rows"] = rows
-            json["older"] = "rotated"
-            return try JSONSerialization.data(withJSONObject: json)
-        }
-        return data
-    }
-    #expect(next.threads?.rows.map(\.id) == ["mail7","slack7"])
-    #expect(next.threads?.older == "t1")
-    let more = try await Conversations.load(.moreThreads, from: next) { try sample.read($0) }
-    #expect(more.threads?.rows.map(\.title) == ["Promoted","Planning"])
-    #expect(more.threads?.older == nil)
-}
-
 @MainActor @Test func pollBridge() async throws {
     let sample = try ChatSample.load()
     let start = try await Conversations.load(.start, from: nil) { try sample.read($0) }
     let next = try await Conversations.load(.poll, from: start) { path in
-        if path.hasSuffix("/slack7") || path.hasSuffix("?older=bridge") {
-            let data = try sample.read("/api/v1/chat/fern/threads/slack7")
+        if path.hasSuffix("/timeline") || path.hasSuffix("?older=bridge") {
+            let data = try sample.read("/api/v1/chat/fern/timeline")
             var json = try JSONSerialization.jsonObject(with: data) as! [String: Any]
             var rows = json["rows"] as! [[String: Any]]
-            if path.hasSuffix("/slack7") {
+            if path.hasSuffix("/timeline") {
                 rows[0]["id"] = "new"
                 json["older"] = "bridge"
             } else {
@@ -323,7 +278,7 @@ import Testing
     #expect(next.timeline.map(\.id) == ["b","new"])
     #expect(next.timeline.first?.text == "updated")
     let more = try await Conversations.load(.moreHistory, from: next) { try sample.read($0) }
-    #expect(more.timeline.map(\.id) == ["a","b","new"])
+    #expect(more.timeline.map(\.id) == ["c","a","b","new"])
 }
 
 @MainActor @Test func pollLargeGap() async throws {
@@ -331,8 +286,8 @@ import Testing
     let start = try await Conversations.load(.start, from: nil) { try sample.read($0) }
     var count = 0
     let next = try await Conversations.load(.poll, from: start) { path in
-        if !path.contains("/slack7") { return try sample.read(path) }
-        let data = try sample.read("/api/v1/chat/fern/threads/slack7")
+        if !path.contains("/timeline") { return try sample.read(path) }
+        let data = try sample.read("/api/v1/chat/fern/timeline")
         var json = try JSONSerialization.jsonObject(with: data) as! [String: Any]
         var rows = json["rows"] as! [[String: Any]]
         if count > 0 { json["cursor"] = "p\(count)" }
@@ -355,12 +310,12 @@ import Testing
         return try await server.handle(request)
     }
     await desk.openChat("test", port: "9898")
-    #expect(desk.chat?.thread?.id == "slack7")
+    #expect(desk.chat?.history?.path == "/api/v1/chat/fern/timeline")
     #expect(!requests.contains("/api/v1/inbox"))
     #expect(desk.inbox == nil)
     await desk.refresh()
     #expect(desk.inbox != nil)
-    #expect(desk.chat?.thread?.id == "slack7")
+    #expect(desk.chat?.history?.path == "/api/v1/chat/fern/timeline")
     let before = requests
     await desk.openChat("again", port: "9898")
     #expect(requests == before)
@@ -370,7 +325,6 @@ import Testing
     for status in [200, 503, 401] {
         let server = Backend(), desk = server.desk
         await desk.openChat("test", port: "9898")
-        await desk.chatRead(.thread(nil))
         let target = try #require(desk.destination)
         server.postStatus = status
         server.duringSend = {
@@ -443,14 +397,13 @@ import Testing
     let failed = try #require(desk.outgoing)
     desk.dismissChat(failed.id)
     #expect(desk.outgoing?.text == "two")
-    #expect(desk.outgoing?.thread == "slack7")
+    #expect(desk.outgoing?.thread == nil)
     #expect(server.posts.count == 1)
 }
 
 @MainActor @Test func queuePartialFailure() async throws {
     let server = Backend(), desk = server.desk
     await desk.openChat("test", port: "9898")
-    await desk.chatRead(.thread(nil))
     let target = try #require(desk.destination)
     desk.edit("one", at: target)
     server.duringSend = {
@@ -462,7 +415,7 @@ import Testing
     await desk.compose(target)
     #expect(desk.outgoing?.state == .unconfirmed)
     #expect(desk.outgoing?.thread == "slack7")
-    #expect(desk.chat?.thread?.id == "slack7")
+    #expect(desk.chat?.history?.path == "/api/v1/chat/fern/timeline")
     let current = try #require(desk.destination)
     #expect(desk.draft(at: current) == "draft")
 }
