@@ -18,26 +18,10 @@ struct ChatBrowser: View {
 
     private func browser(maximum: CGFloat) -> some View {
         HStack(spacing: 0) {
-            List(selection: Binding(get: { chat.employee?.id }, set: { id in
-                if let id, id != chat.employee?.id { navigate(.employee(id)) }
-            })) {
-                Section("Employees") {
-                    ForEach(chat.employees.rows) { person in
-                        HStack {
-                            Label(person.name, systemImage: "person.crop.circle")
-                            if desk?.chatError == nil, let activity = person.typing(at: .now) {
-                                Circle().fill(.green).frame(width: 7, height: 7)
-                                    .accessibilityLabel(activity).help(activity)
-                            }
-                        }
-                            .badge(desk?.pins(for: person.id).count ?? 0).tag(person.id)
-                    }
-                    if chat.employees.older != nil {
-                        Button("More employees") { navigate(.moreEmployees) }
-                    }
-                }
-            }
-            .disabled(navigationLocked).listStyle(.sidebar).frame(width: 200)
+            EmployeeSidebar(people: chat.employees.rows, selected: chat.employee?.id,
+                            more: chat.employees.older != nil, fresh: desk?.chatError == nil,
+                            unread: [], pins: { desk?.pins(for: $0).count ?? 0 }, navigate: navigate)
+                .disabled(navigationLocked)
             Divider()
             VStack(spacing: 0) {
                 if let person = chat.employee {
