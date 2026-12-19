@@ -57,7 +57,7 @@ import Testing
     await desk.chatRead(.moreHistory)
     server.paths.removeAll()
     await desk.chatRead(.poll)
-    #expect(server.paths == ["/api/v1/chat/fern/timeline"])
+    #expect(server.paths == ["/api/v1/chat/fern/timeline", "/api/v1/chat/employees"])
     #expect(desk.chat?.timeline.map(\.id) == ["c","a","b"])
     server.change = true
     await desk.chatRead(.poll)
@@ -166,7 +166,7 @@ import Testing
     server.paths.removeAll()
     await desk.compose(new)
     #expect(desk.draft(at: new).isEmpty)
-    #expect(server.paths == ["/api/v1/chat/fern/timeline"])
+    #expect(server.paths == ["/api/v1/chat/fern/timeline", "/api/v1/chat/employees"])
     #expect(desk.outgoing == nil)
     await desk.chatRead(.moreHistory)
     #expect(desk.outgoing == nil)
@@ -231,7 +231,7 @@ import Testing
     await desk.retrySubmission(UUID())
     #expect(desk.outgoing?.state == .unconfirmed)
     await desk.retrySubmission(sent.id)
-    #expect(server.paths == ["/api/v1/chat/fern/timeline"])
+    #expect(server.paths == ["/api/v1/chat/fern/timeline", "/api/v1/chat/employees"])
     #expect(server.posts.last?["request_id"] as? String == sent.id.uuidString)
     #expect(desk.outgoing == nil)
 }

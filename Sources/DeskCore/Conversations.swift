@@ -104,6 +104,21 @@ extension Conversations {
                 })
                 next.history = page
             }
+            // Replace the loaded roster, not just page one: idle removes
+            // processing, and employee order can change between snapshots.
+            var roster: ChatPage<ChatEmployee> = try await first(next.employees.path, read)
+            while roster.pageCount < next.employees.pageCount && roster.older != nil {
+                roster = try await more(roster, read)
+            }
+            next.employees = roster
+            if let selected = next.employee {
+                guard let updated = roster.rows.first(where: { $0.id == selected.id }) else {
+                    throw ChatError.restart
+                }
+                next.employee = updated
+            } else if let first = roster.rows.first {
+                return try await load(.employee(first.id), from: next, using: read)
+            }
         case .moreEmployees:
             next.employees = try await more(next.employees, read)
         case .moreHistory:

@@ -17,7 +17,13 @@ struct ChatBrowser: View {
             })) {
                 Section("Employees") {
                     ForEach(chat.employees.rows) { person in
-                        Label(person.name, systemImage: "person.crop.circle")
+                        HStack {
+                            Label(person.name, systemImage: "person.crop.circle")
+                            if desk?.chatError == nil, let activity = person.typing(at: .now) {
+                                Circle().fill(.green).frame(width: 7, height: 7)
+                                    .accessibilityLabel(activity).help(activity)
+                            }
+                        }
                             .badge(desk?.pins(for: person.id).count ?? 0).tag(person.id)
                     }
                     if chat.employees.older != nil {
@@ -35,6 +41,11 @@ struct ChatBrowser: View {
                         QuestionShelf(desk: desk, employee: person.id)
                     }
                     transcript(person).disabled(navigationLocked)
+                    if desk?.chatError == nil, let activity = person.typing(at: .now) {
+                        Text(activity).font(.callout).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal).padding(.bottom, 6)
+                    }
                 } else {
                     ContentUnavailableView("No employees enabled", systemImage: "person.2")
                 }
