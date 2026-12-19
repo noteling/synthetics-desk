@@ -104,21 +104,14 @@ struct ChatBrowser: View {
                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, message in
                     ChatBubble(message: message, previous: index == 0 ? nil : rows[index - 1].direction,
                                next: index + 1 < rows.count ? rows[index + 1].direction : nil,
-                               name: person.name, newReply: chat.replyBadges.contains(message.id), admin: admin)
-                    .background {
-                        if let desk, let target = desk.destination, desk.chatError == nil,
-                           desk.unread.contains(person.id), message.direction == .employee,
-                           message.id == person.latest_reply_id {
-                            GeometryReader { row in
-                                let frame = row.frame(in: .named("timeline"))
-                                let visible = height > 0 && frame.height > 0 && frame.maxY > 0 && frame.minY < height
-                                Color.clear.onChange(of: visible && phase == .active, initial: true) { _, showing in
-                                    guard showing else { return }
-                                    desk.viewed(message.id, at: target, active: phase == .active, visible: visible)
-                                }
-                            }
-                        }
-                    }
+                               name: person.name, newReply: chat.replyBadges.contains(message.id), admin: admin,
+                               viewportHeight: height, active: phase == .active,
+                               observeReply: desk?.chatError == nil && desk?.unread.contains(person.id) == true &&
+                                   message.direction == .employee && message.id == person.latest_reply_id,
+                               onViewed: { [target = desk?.destination] in
+                                   guard let desk, let target else { return }
+                                   desk.viewed(message.id, at: target, active: phase == .active, visible: true)
+                               })
                 }
             }.padding()
         }
