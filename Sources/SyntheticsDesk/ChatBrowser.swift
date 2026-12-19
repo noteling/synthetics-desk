@@ -11,6 +11,12 @@ struct ChatBrowser: View {
     private var navigationLocked: Bool { desk?.busy == true || desk?.editor != nil }
 
     var body: some View {
+        GeometryReader { geometry in
+            browser(maximum: geometry.size.height * 0.5)
+        }
+    }
+
+    private func browser(maximum: CGFloat) -> some View {
         HStack(spacing: 0) {
             List(selection: Binding(get: { chat.employee?.id }, set: { id in
                 if let id, id != chat.employee?.id { navigate(.employee(id)) }
@@ -56,13 +62,17 @@ struct ChatBrowser: View {
                     }
                     if let target = desk.destination {
                         HStack {
-                            TextField("Message " + (chat.employee?.name ?? ""), text: Binding(
+                            Composer(text: Binding(
                                 get: { desk.draft(at: target) },
                                 set: { desk.edit($0, at: target) }
-                            ), axis: .vertical)
-                            .lineLimit(1...5).textFieldStyle(.roundedBorder)
-                            .onSubmit { Task { await desk.compose(target) } }
-                            Button("Send") { Task { await desk.compose(target) } }
+                            ), maximum: maximum) { Task { await desk.compose(target) } }
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
+                            .help("Return sends · Shift-Return adds a line · ⌘B bold · ⌘I italic")
+                            Button("Send") {
+                                guard (NSApp.keyWindow?.firstResponder as? DraftView)?.hasMarkedText() != true else { return }
+                                Task { await desk.compose(target) }
+                            }
                                 .buttonStyle(.borderedProminent)
                                 .disabled(!desk.canCompose || !ChatSubmission.allowed(desk.draft(at: target)))
                         }.padding().id(target)
@@ -108,7 +118,7 @@ struct ChatBrowser: View {
                                     .padding(.horizontal, 6).background(.quaternary, in: Capsule())
                             }
                         }
-                        Text(message.text).textSelection(.enabled)
+                        MessageBody(text: message.text)
                         Text("\(message.channel) · \(message.time) · \(message.receipt.rawValue)")
                             .font(.caption).foregroundStyle(.secondary)
                         switch message.kind {

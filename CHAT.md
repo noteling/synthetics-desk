@@ -115,3 +115,17 @@ link (separate browser pairing may be needed). Ordinary messages never
 answer questions. New employee messages observed on active timeline refresh
 get a quiet inline badge until reopening; not a global unread count.
 Alert actions are fixture-only in AnswerTests; no OS notifications.
+
+## Activity and formatting
+
+After reading the timeline each foreground poll reloads as many employee
+pages as are open. Missing or null processing means idle. Otherwise the
+employee row may include processing: {state: "queued" or "running",
+started_at: null or UTC ISO8601, message_id: opaque ChatMessage.id}.
+The engine scopes this to the paired human's own direct messages and clears
+the signal on reply or run end. Show only activity, not the message ID.
+Duration starts at running, not queued. Hide indicators on a poll error.
+
+The composer sends the unchanged Markdown string. Both sides use the
+same display subset: single-level bold, italic, inline and fenced code,
+numbered and bullet lists. No HTML interpreter, link actions or image fetches.

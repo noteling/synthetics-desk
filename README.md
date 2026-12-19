@@ -124,7 +124,13 @@ The composer is disabled in this read-only view. This uses
 
 Paired chat requires an engine with [direct chat](CHAT.md) enabled. If
 unavailable, choose **Admin** to keep using the inbox. Select an employee,
-type up to 8192 UTF-8 bytes, then **Send**.
+type up to 8192 UTF-8 bytes, then **Send** or press Return.
+Shift-Return adds a line. Start a line with `1. ` or `- ` and Return
+continues the list; Return on an empty item ends it. Select text and use
+⌘B or ⌘I for bold or italic. Markdown stays visible while writing;
+messages display formatting. Use backticks for code or triple backticks
+on separate lines for blocks. A green dot and “is typing…” indicate
+a queued or running response when the server provides that status.
 A message is not a tracked answer. Stored means accepted, not read.
 Send again while a message is pending to queue more in order. Accepted
 messages clear automatically. A failure pauses the queue. Dismiss only
