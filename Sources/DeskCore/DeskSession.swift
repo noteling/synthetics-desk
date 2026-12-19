@@ -161,7 +161,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             guard response.url == request.url else { throw URLError(.badServerResponse) }
             if response.statusCode == 401 {
                 clear()
-                message = "Session expired. Pair again."
+                message = ChatError.expired.description
                 return
             }
             // Preserve the last snapshot on a transient outage, not denied

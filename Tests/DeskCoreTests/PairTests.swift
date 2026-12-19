@@ -42,6 +42,7 @@ private func response(_ request: URLRequest, _ status: Int, _ header: String = c
     #expect(desk.inbox == nil)
     await desk.refresh()
     #expect(requests.count == 3)
+    #expect(desk.message == "Your Desk session ended. Run Start Desk again to get a new code.")
 }
 
 @MainActor @Test func rejectBadPair() async {
