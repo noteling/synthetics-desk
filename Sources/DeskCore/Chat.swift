@@ -151,3 +151,9 @@ public struct ChatSample {
         try ChatPage(path: "/api/v1/chat/\(employee)/timeline", using: read)
     }
 }
+
+extension ChatMessage.Direction {
+    public func turn(after previous: Self?) -> (header: Bool, divider: Bool, right: Bool) {
+        (previous != self, previous != nil && previous != self, self == .human)
+    }
+}
