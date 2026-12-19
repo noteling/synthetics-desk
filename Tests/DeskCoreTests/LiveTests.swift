@@ -4,6 +4,10 @@ import Testing
 
 @MainActor private final class Backend {
     let cookie = "desk=" + String(repeating: "aa", count: 32)
+    var media: String?
+    var download = "abc"
+    var mime = "text/plain"
+    var downloads = [URLRequest]()
     var uploads = [URLRequest]()
     var uploadStatus = 200
     var uploadAuth = #"{"nonce":"fresh","token":"tok"}"#
@@ -28,6 +32,12 @@ import Testing
         func reply(_ code: Int, _ data: Data) -> (Data, HTTPURLResponse) {
             (data, HTTPURLResponse(url: mismatch ? URL(string: "https://invalid.example")! : url,
                 statusCode: code, httpVersion: nil, headerFields: ["Set-Cookie": self.cookie])!)
+        }
+        if url.path.hasPrefix("/api/v1/chat/fern/attachments/") {
+            downloads.append(request)
+            if let action = interrupt { interrupt = nil; await action() }
+            return (Data(download.utf8), HTTPURLResponse(url: url, statusCode: status,
+                httpVersion: nil, headerFields: ["Content-Type": mime])!)
         }
         switch url.path {
         case "/api/v1/chat/employees/fern/typing", "/api/v1/chat/employees/ash/typing":
@@ -57,6 +67,16 @@ import Testing
             #expect(request.httpMethod == "GET")
             paths.append(url.path + (url.query.map { "?" + $0 } ?? ""))
             let page = try ChatSample.load().read(paths.last!)
+            if let media, url.path.hasSuffix("/timeline") {
+                var payload = try JSONSerialization.jsonObject(with: page) as! [String: Any]
+                var rows = payload["rows"] as! [[String: Any]]
+                if rows.isEmpty { return reply(200, page) }
+                rows[0]["attachments"] = try JSONSerialization.jsonObject(with: Data(media.utf8))
+                rows[0]["text"] = ""
+                rows[0]["kind"] = "message"
+                payload["rows"] = rows
+                return reply(200, try JSONSerialization.data(withJSONObject: payload))
+            }
             let code = status
             if let action = interrupt { interrupt = nil; await action() }
             if change {
@@ -617,4 +637,49 @@ import Testing
     #expect(desk.file(at: ash) == nil)
     desk.disconnect()
     #expect(desk.file(at: target) == nil)
+}
+
+@MainActor @Test func committedMedia() async throws {
+    let server = Backend(), desk = server.desk
+    server.media = "[\(server.metadata)]"
+    await desk.pair("test", port: "9898")
+    await desk.chatRead(.start)
+    let target = try #require(desk.destination)
+    let row = try #require(desk.chat?.timeline.last)
+    #expect(row.text == "")
+    let file = try #require(await desk.download(row, at: target))
+    #expect(file.name == "a.txt" && file.bytes == Data("abc".utf8))
+    let request = try #require(server.downloads.first)
+    #expect(request.httpMethod == "GET" && request.value(forHTTPHeaderField: "Cookie") == server.cookie)
+    #expect(request.url?.path == "/api/v1/chat/fern/attachments/" + String(repeating: "a", count: 64))
+    server.download = "abd"
+    #expect(await desk.download(row, at: target) == nil)
+    server.download = "abc"
+    server.mime = "image/png"
+    #expect(await desk.download(row, at: target) == nil)
+    server.mime = "text/plain"
+    server.status = 404
+    #expect(await desk.download(row, at: target) == nil)
+    server.status = 200
+    server.interrupt = { await desk.chatRead(.employee("ash")) }
+    #expect(await desk.download(row, at: target) == nil)
+    await desk.chatRead(.employee("fern"))
+    server.status = 401
+    #expect(await desk.download(row, at: target) == nil)
+    #expect(!desk.paired)
+}
+
+@MainActor @Test func unavailableMediaKeepsRow() async throws {
+    let server = Backend(), desk = server.desk
+    await desk.pair("test", port: "9898")
+    for bad in ["[{}]", "[\(server.metadata),\(server.metadata)]",
+                "[\(server.metadata.replacingOccurrences(of: "aaaa", with: "../."))]"] {
+        server.media = bad
+        await desk.chatRead(.start)
+        let row = try #require(desk.chat?.timeline.last)
+        #expect(row.mediaUnavailable)
+        let target = try #require(desk.destination)
+        #expect(await desk.download(row, at: target) == nil)
+        #expect(server.downloads.isEmpty)
+    }
 }

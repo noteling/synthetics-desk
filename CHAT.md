@@ -171,3 +171,14 @@ before including attachment_handle in /send. Explicit retry alone can
 repeat staging with the same upload ID; after successful staging it reuses
 the handle and original send request ID. Dismissing a failed attachment
 discards the snapshot; keep your original.
+
+Timeline rows may carry attachments: [metadata] (one item; same fields as
+the upload response, but a separate read handle). Desk fetches committed
+bytes from GET /api/v1/chat/{employee}/attachments/{handle} with the
+current session. Only PNG/JPEG previews load automatically. Save As…
+fetches again, checks current row and pairing, size, MIME, SHA-256 and
+local file validation before asking for a destination. Nothing auto-opens.
+Missing or invalid media must not hide the message. A send with unknown
+outcome can match the same employee's request_id while paired, including
+an empty caption. Pairing loss discards the queue; check history after
+reconnecting before resending anything. No automatic replay.

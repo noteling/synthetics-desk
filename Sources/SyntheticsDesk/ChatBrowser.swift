@@ -89,7 +89,7 @@ struct ChatBrowser: View {
                 }
                 let rows = chat.timeline
                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, message in
-                    ChatBubble(message: message, previous: index == 0 ? nil : rows[index - 1].direction,
+                    ChatBubble(desk: desk, message: message, previous: index == 0 ? nil : rows[index - 1].direction,
                                next: index + 1 < rows.count ? rows[index + 1].direction : nil,
                                name: person.name, newReply: chat.replyBadges.contains(message.id), admin: admin,
                                viewportHeight: height, active: phase == .active,

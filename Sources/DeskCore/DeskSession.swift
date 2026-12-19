@@ -695,3 +695,28 @@ extension DeskSession {
         message = ChatError.expired.description
     }
 }
+
+extension DeskSession {
+    public func download(_ row: ChatMessage, at target: Destination) async -> DraftFile? {
+        func current() -> Bool {
+            !Task.isCancelled && !sideRequestExpired && target == destination && chatError == nil &&
+                chat?.timeline.contains(where: { $0.id == row.id && $0.media == row.media }) == true
+        }
+        guard current(), valid(target.employee), let media = row.media,
+              row.kind == .message || row.kind == .attachment else { return nil }
+        let path = "/api/v1/chat/" + target.employee + "/attachments/" + media.handle
+        var request = URLRequest(url: URL(string: origin + path)!)
+        request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        guard let (bytes, response) = try? await send(request),
+              response.url == request.url, pairing == target.pairing else { return nil }
+        if response.statusCode == 401 { expireAfterSideRequest() }
+        guard response.statusCode == 200, response.mimeType == media.mime,
+              bytes.count == media.size, current() else { return nil }
+        let verified = await Task.detached { () -> DraftFile? in
+            guard let file = try? DraftFile(name: media.name, bytes: bytes),
+                  media.matches(file) else { return nil }
+            return file
+        }.value
+        return current() ? verified : nil
+    }
+}

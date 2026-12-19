@@ -2,6 +2,7 @@ import DeskCore
 import SwiftUI
 
 struct ChatBubble: View {
+    let desk: DeskSession?
     let message: ChatMessage
     let previous: ChatMessage.Direction?
     let next: ChatMessage.Direction?
@@ -33,7 +34,15 @@ struct ChatBubble: View {
                         Text("New reply").font(.caption).foregroundStyle(.secondary)
                             .padding(.horizontal, 6).background(.quaternary, in: Capsule())
                     }
-                    MessageBody(text: message.text)
+                    VStack(alignment: .leading) {
+                        if !message.text.isEmpty { MessageBody(text: message.text) }
+                        if let media = message.media, let desk, let target = desk.destination {
+                            MediaView(desk: desk, target: target, row: message, media: media)
+                                .id(media).id(target)
+                        } else if message.mediaUnavailable || message.kind == .attachment {
+                            Text("Media unavailable")
+                        }
+                    }
                         // A divider or sender header alone isn't a viewed reply.
                         .background {
                             if observeReply {
@@ -58,12 +67,63 @@ struct ChatBubble: View {
                     switch message.kind {
                     case .question: Button("Check Admin → Needs you") { admin() }
                     case .approval: Text("Approval · Use the web desk.")
-                    case .attachment: Text("Media unavailable")
-                    case .message: EmptyView()
+                    case .attachment, .message: EmptyView()
                     }
                 }
                 if !turn.right { Spacer(minLength: 36) }
             }
+        }
+    }
+}
+
+private struct MediaView: View {
+    let desk: DeskSession
+    let target: DeskSession.Destination
+    let row: ChatMessage
+    let media: Media
+    @State private var preview: NSImage?
+    @State private var notice: String?
+    @State private var saving = false
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            if let preview {
+                Image(nsImage: preview).resizable().scaledToFit()
+                    .frame(maxWidth: 320, maxHeight: 220)
+            }
+            HStack {
+                Text(media.name).lineLimit(1).truncationMode(.middle)
+                Text(media.size.formatted(.byteCount(style: .file)))
+                Button("Save As…") { Task { await save() } }.disabled(saving)
+            }
+            if let notice { Text(notice).foregroundStyle(.secondary) }
+        }
+        .font(.callout)
+        .task {
+            guard ["image/png", "image/jpeg"].contains(media.mime) else { return }
+            let file = await desk.download(row, at: target)
+            guard !Task.isCancelled else { return }
+            preview = file.flatMap { NSImage(data: $0.bytes) }
+            if preview == nil { notice = "Image unavailable" }
+        }
+    }
+
+    private func save() async {
+        guard !saving else { return }
+        saving = true
+        defer { saving = false }
+        guard let file = await desk.download(row, at: target) else {
+            notice = "File unavailable"
+            return
+        }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = file.name
+        guard panel.runModal() == .OK, let url = panel.url, target == desk.destination else { return }
+        do {
+            try file.bytes.write(to: url, options: .atomic)
+            notice = "Saved"
+        } catch {
+            notice = "Couldn’t save this file."
         }
     }
 }

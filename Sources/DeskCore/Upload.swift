@@ -26,16 +26,36 @@ extension DraftFile {
     }
 
     func verifiedHandle(_ data: Data) throws -> String {
-        struct Metadata: Decodable {
-            let handle, name, mime, sha256: String
-            let size: Int
-        }
-        let row = try JSONDecoder().decode(Metadata.self, from: data)
-        guard row.handle.utf8.count == 64,
-              row.handle.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
-              row.name.utf8.elementsEqual(name.utf8), row.mime == mime, row.size == bytes.count,
-              row.sha256 == SHA256.hash(data: bytes).map({ String(format: "%02x", $0) }).joined()
-        else { throw ChatError.invalid }
+        let row = try JSONDecoder().decode(Media.self, from: data)
+        guard row.valid, row.matches(self) else { throw ChatError.invalid }
         return row.handle
+    }
+}
+
+public struct Media: Decodable, Hashable, Sendable {
+    let handle, sha256: String
+    public let name, mime: String
+    public let size: Int
+
+    var valid: Bool {
+        [handle, sha256].allSatisfy { value in
+            value.utf8.count == 64 &&
+                value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+        } && (1...DraftFile.limit).contains(size) && DraftFile.safe(name)
+    }
+
+    func matches(_ file: DraftFile) -> Bool {
+        name.utf8.elementsEqual(file.name.utf8) && mime == file.mime && size == file.bytes.count &&
+            sha256 == SHA256.hash(data: file.bytes).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+struct MediaList: Decodable, Equatable {
+    let item: Media?
+    let unavailable: Bool
+    init(from decoder: Decoder) throws {
+        let rows = try? [Media](from: decoder)
+        item = rows?.count == 1 && rows?.first?.valid == true ? rows?.first : nil
+        unavailable = item == nil && rows?.isEmpty != true
     }
 }

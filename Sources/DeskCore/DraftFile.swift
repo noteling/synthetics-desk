@@ -14,12 +14,16 @@ public struct DraftFile: Sendable {
         var errorDescription: String? { reason }
     }
 
+    static func safe(_ name: String) -> Bool {
+        !name.isEmpty && name != "." && name != ".." && name.utf8.count <= 160 &&
+              !name.contains("/") && !name.contains("\\") &&
+              name.rangeOfCharacter(from: .controlCharacters) == nil
+    }
+
     public init(name: String, bytes: Data) throws {
         guard !bytes.isEmpty else { throw Refusal("This file is empty.") }
         guard bytes.count <= Self.limit else { throw Refusal("Choose a file of 10 MiB or less.") }
-        guard !name.isEmpty, name != ".", name != "..", name.utf8.count <= 160,
-              !name.contains("/"), !name.contains("\\"),
-              name.rangeOfCharacter(from: .controlCharacters) == nil else {
+        guard Self.safe(name) else {
             throw Refusal("Rename this file with a short, plain filename.")
         }
         let ext = (name as NSString).pathExtension.lowercased()
