@@ -164,6 +164,7 @@ import Testing
     server.status = 401
     await desk.answer(editor, "Monday")
     #expect(!desk.paired && desk.editor == nil && desk.inbox == nil)
+    #expect(desk.message == "Your Desk session ended. Run Start Desk again to get a new code.")
 }
 
 @Test func rejectUnsafeRoutes() throws {
@@ -214,7 +215,7 @@ import Testing
         await desk.open(server.sample.inbox.needs_you[0])
         #expect(desk.inbox == nil)
         #expect(desk.paired == (code != 401))
-        #expect(desk.message?.contains(code == 401 ? "expired" : "refresh") == true)
+        #expect(desk.message?.contains(code == 401 ? "session ended" : "refresh") == true)
     }
 }
 

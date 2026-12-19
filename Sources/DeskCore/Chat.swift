@@ -15,7 +15,7 @@ public enum ChatError: Error {
 
     public var description: String {
         switch self {
-        case .expired: "Session expired. Pair again."
+        case .expired: "Your Desk session ended. Run Start Desk again to get a new code."
         case .disabled: "Chat is disabled."
         case .missing: "Conversation unavailable."
         case .restart: "History changed. Reopen this list."
@@ -29,6 +29,7 @@ public struct ChatEmployee: Decodable, Identifiable, Equatable {
     public enum Route: String, Decodable { case configured, unavailable }
     public let id, name: String
     public let route: Route
+    public let latest_reply_id: String?
     private struct Processing: Decodable, Equatable {
         let state, message_id: String
         let started_at: String?

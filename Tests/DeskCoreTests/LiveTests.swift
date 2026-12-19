@@ -81,6 +81,7 @@ import Testing
         #expect((desk.chat != nil) == (code == 503))
         #expect(desk.paired == (code != 401))
         if code == 401 { #expect(desk.inbox == nil) }
+        if code == 401 { #expect(desk.message == "Your Desk session ended. Run Start Desk again to get a new code.") }
         else { #expect(desk.chatError == (code == -1 ? .invalid : ChatError(status: code))) }
     }
 }

@@ -59,7 +59,7 @@ extension Reply {
         switch self {
         case .received(let id): "Received · \(id). This confirms storage, not action."
         case .invalid: "Invalid answer. Close and reopen the question."
-        case .pairAgain: "Session expired. Pair again."
+        case .pairAgain: ChatError.expired.description
         case .forbidden: "Authorization failed. Refresh or pair again."
         case .refresh: "Question no longer open. Refresh the inbox."
         case .approvalRequired: "Approval required. Use the Answer Desk web page."

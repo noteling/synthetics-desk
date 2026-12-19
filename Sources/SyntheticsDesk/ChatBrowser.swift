@@ -2,6 +2,7 @@ import DeskCore
 import SwiftUI
 
 struct ChatBrowser: View {
+    @Environment(\.scenePhase) private var phase
     let chat: Conversations
     let desk: DeskSession?
     let navigate: (ChatRead) -> Void
@@ -18,26 +19,10 @@ struct ChatBrowser: View {
 
     private func browser(maximum: CGFloat) -> some View {
         HStack(spacing: 0) {
-            List(selection: Binding(get: { chat.employee?.id }, set: { id in
-                if let id, id != chat.employee?.id { navigate(.employee(id)) }
-            })) {
-                Section("Employees") {
-                    ForEach(chat.employees.rows) { person in
-                        HStack {
-                            Label(person.name, systemImage: "person.crop.circle")
-                            if desk?.chatError == nil, let activity = person.typing(at: .now) {
-                                Circle().fill(.green).frame(width: 7, height: 7)
-                                    .accessibilityLabel(activity).help(activity)
-                            }
-                        }
-                            .badge(desk?.pins(for: person.id).count ?? 0).tag(person.id)
-                    }
-                    if chat.employees.older != nil {
-                        Button("More employees") { navigate(.moreEmployees) }
-                    }
-                }
-            }
-            .disabled(navigationLocked).listStyle(.sidebar).frame(width: 200)
+            EmployeeSidebar(people: chat.employees.rows, selected: chat.employee?.id,
+                            more: chat.employees.older != nil, fresh: desk?.chatError == nil,
+                            unread: desk?.unread ?? [], pins: { desk?.pins(for: $0).count ?? 0 }, navigate: navigate)
+                .disabled(navigationLocked)
             Divider()
             VStack(spacing: 0) {
                 if let person = chat.employee {
@@ -100,6 +85,12 @@ struct ChatBrowser: View {
     }
 
     private func transcript(_ person: ChatEmployee) -> some View {
+        GeometryReader { viewport in
+            messages(person, height: viewport.size.height)
+        }
+    }
+
+    private func messages(_ person: ChatEmployee, height: CGFloat) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 6) {
                 if chat.history?.older != nil {
@@ -113,10 +104,18 @@ struct ChatBrowser: View {
                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, message in
                     ChatBubble(message: message, previous: index == 0 ? nil : rows[index - 1].direction,
                                next: index + 1 < rows.count ? rows[index + 1].direction : nil,
-                               name: person.name, newReply: chat.replyBadges.contains(message.id), admin: admin)
+                               name: person.name, newReply: chat.replyBadges.contains(message.id), admin: admin,
+                               viewportHeight: height, active: phase == .active,
+                               observeReply: desk?.chatError == nil && desk?.unread.contains(person.id) == true &&
+                                   message.direction == .employee && message.id == person.latest_reply_id,
+                               onViewed: { [target = desk?.destination] in
+                                   guard let desk, let target else { return }
+                                   desk.viewed(message.id, at: target, active: phase == .active, visible: true)
+                               })
                 }
             }.padding()
         }
+        .coordinateSpace(name: "timeline")
         .defaultScrollAnchor(.bottom)
         .id(person.id)
     }

@@ -32,8 +32,13 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     private var port: UInt16 = 8766
     private var origin: String { "http://127.0.0.1:\(port)" }
 
+    private var didPair = false
+    private var pairingTitle: String {
+        didPair ? "Connect to your local desk" : "Pair once more to see all your employees"
+    }
+
     public var placeholder: String? {
-        guard paired else { return busy ? "Connecting…" : "Connect to your local desk" }
+        guard paired else { return busy ? "Connecting…" : pairingTitle }
         guard let inbox else { return busy ? "Loading inbox…" : "Inbox unavailable" }
         return message == nil && inbox.needs_you.isEmpty && inbox.worth_noticing.isEmpty &&
             inbox.blockers.isEmpty && inbox.you_could.isEmpty ? "You’re all caught up" : nil
@@ -49,6 +54,15 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     public var queuedCount: Int { queued.count }
     private var drafts = [Destination: String]()
     private var pairing = UUID()
+    private var dots = ReplyDots()
+    public var unread: Set<String> { dots.unread }
+
+    public func viewed(_ reply: String, at target: Destination, active: Bool, visible: Bool) {
+        guard target == destination, chatError == nil,
+              chat?.timeline.contains(where: { $0.id == reply && $0.direction == .employee }) == true
+        else { return }
+        dots.viewed(target.employee, reply: reply, active: active, visible: visible)
+    }
     private var readID: UUID?
     public private(set) var chat: Conversations?
     public private(set) var chatError: ChatError?
@@ -115,6 +129,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             return
         }
         cookie = String(value)
+        didPair = true
     }
 
     public func refresh() async {
@@ -146,7 +161,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             guard response.url == request.url else { throw URLError(.badServerResponse) }
             if response.statusCode == 401 {
                 clear()
-                message = "Session expired. Pair again."
+                message = ChatError.expired.description
                 return
             }
             // Preserve the last snapshot on a transient outage, not denied
@@ -319,6 +334,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             }
             guard readID == id else { return }
             chat = updated
+            dots.refresh(updated.employees.rows)
             if let outgoing, let employee = updated.employee,
                updated.timeline.contains(where: { outgoing.matches($0, employee: employee.id) }) {
                 holdNext(after: outgoing, thread: outgoing.thread)
@@ -331,7 +347,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
                 clear()
                 message = failure.description
             } else {
-                if action != .poll || failure != .unavailable { chat = nil }
+                if action != .poll || failure != .unavailable { chat = nil; dots = ReplyDots() }
                 chatError = failure
             }
         }
@@ -349,6 +365,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         pinsUnavailable = false
         pinBoard = PinBoard()
         pairing = UUID()
+        dots = ReplyDots()
         drafts.removeAll()
         queued.removeAll()
         batchTarget = nil
