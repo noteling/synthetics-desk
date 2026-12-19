@@ -4,6 +4,14 @@ import Testing
 
 @MainActor private final class Backend {
     let cookie = "desk=" + String(repeating: "aa", count: 32)
+    var media: String?
+    var download = "abc"
+    var mime = "text/plain"
+    var downloads = [URLRequest]()
+    var uploads = [URLRequest]()
+    var uploadStatus = 200
+    var uploadAuth = #"{"nonce":"fresh","token":"tok"}"#
+    var metadata = #"{"handle":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"a.txt","mime":"text/plain","size":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}"#
     var status = 200
     var postStatus = 200
     var duringSend: (() async -> Void)?
@@ -25,6 +33,12 @@ import Testing
             (data, HTTPURLResponse(url: mismatch ? URL(string: "https://invalid.example")! : url,
                 statusCode: code, httpVersion: nil, headerFields: ["Set-Cookie": self.cookie])!)
         }
+        if url.path.hasPrefix("/api/v1/chat/fern/attachments/") {
+            downloads.append(request)
+            if let action = interrupt { interrupt = nil; await action() }
+            return (Data(download.utf8), HTTPURLResponse(url: url, statusCode: status,
+                httpVersion: nil, headerFields: ["Content-Type": mime])!)
+        }
         switch url.path {
         case "/api/v1/chat/employees/fern/typing", "/api/v1/chat/employees/ash/typing":
             signals.append(request)
@@ -33,6 +47,10 @@ import Testing
                 return reply(auth, Data(#"{"nonce":"n\#(signals.count)","token":"t"}"#.utf8))
             }
             return reply(204, Data())
+        case "/api/v1/chat/fern/attachments":
+            uploads.append(request)
+            if request.httpMethod == "GET" { return reply(200, Data(uploadAuth.utf8)) }
+            return reply(uploadStatus, Data(metadata.utf8))
         case "/api/v1/chat/fern/send":
             if request.httpMethod == "POST" {
                 posts.append(try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any])
@@ -49,6 +67,16 @@ import Testing
             #expect(request.httpMethod == "GET")
             paths.append(url.path + (url.query.map { "?" + $0 } ?? ""))
             let page = try ChatSample.load().read(paths.last!)
+            if let media, url.path.hasSuffix("/timeline") {
+                var payload = try JSONSerialization.jsonObject(with: page) as! [String: Any]
+                var rows = payload["rows"] as! [[String: Any]]
+                if rows.isEmpty { return reply(200, page) }
+                rows[0]["attachments"] = try JSONSerialization.jsonObject(with: Data(media.utf8))
+                rows[0]["text"] = ""
+                rows[0]["kind"] = "message"
+                payload["rows"] = rows
+                return reply(200, try JSONSerialization.data(withJSONObject: payload))
+            }
             let code = status
             if let action = interrupt { interrupt = nil; await action() }
             if change {
@@ -516,4 +544,142 @@ import Testing
     #expect(await eventually { server.signals.count >= 3 })
     #expect(server.signals.map(\.httpMethod) == ["GET","GET","POST"])
     #expect(server.signals.last?.httpBody == Data(#"{"typing":false}"#.utf8))
+}
+
+@MainActor private func prepared(_ server: Backend) async throws -> DeskSession.Destination {
+    let desk = server.desk
+    await desk.pair("test", port: "9898")
+    await desk.chatRead(.start)
+    let target = try #require(desk.destination)
+    desk.attach(try DraftFile(name: "a.txt", bytes: Data("abc".utf8)), at: target)
+    return target
+}
+
+@MainActor @Test func uploadAndRetry() async throws {
+    let server = Backend(), desk = server.desk
+    let target = try await prepared(server)
+    #expect(server.uploads.isEmpty)
+    server.uploadStatus = 503
+    await desk.compose(target)
+    let item = try #require(desk.outgoing)
+    #expect(item.state == .notSent && server.posts.isEmpty)
+    #expect(desk.file(at: target) == nil)
+    server.uploadStatus = 200
+    server.postStatus = 503
+    await desk.retrySubmission(item.id)
+    #expect(desk.outgoing?.state == .unconfirmed)
+    server.postStatus = 200
+    await desk.retrySubmission(item.id)
+    #expect(desk.outgoing == nil)
+    #expect(server.uploads.map(\.httpMethod) == ["GET","POST","GET","POST"])
+    var ids = Set<UUID>()
+    for request in server.uploads {
+        func header(_ name: String) -> String? { request.value(forHTTPHeaderField: name) }
+        #expect(header("Cookie") == server.cookie)
+        guard request.httpMethod == "POST" else { continue }
+        #expect(header("Origin") == "http://127.0.0.1:9898")
+        #expect(header("Content-Type") == "text/plain")
+        #expect(header("Content-Length") == "3")
+        #expect(header("X-Desk-Name") == "YS50eHQ")
+        #expect(header("X-Desk-Nonce") == "fresh")
+        #expect(header("X-Desk-Token") == "tok")
+        ids.insert(try #require(UUID(uuidString: header("X-Desk-Upload-ID") ?? "")))
+        #expect(request.httpBody == Data("abc".utf8))
+    }
+    #expect(ids.count == 1)
+    #expect(server.posts.count == 2)
+    for body in server.posts {
+        #expect(body["text"] as? String == "")
+        #expect(body["request_id"] as? String == item.id.uuidString)
+        #expect(body["attachment_handle"] as? String == String(repeating: "a", count: 64))
+    }
+}
+
+@MainActor @Test func uploadRefusesMismatch() async throws {
+    for key in ["aaaaaaaa", "a.txt", "text/plain", ":3", "ba7816", "auth", "401", "413"] {
+        let server = Backend(), desk = server.desk
+        let target = try await prepared(server)
+        desk.edit("caption", at: target)
+        if key == "auth" { server.uploadAuth = #"{"nonce":"n\r","token":"t"}"# }
+        else if let code = Int(key) { server.uploadStatus = code }
+        else { server.metadata = server.metadata.replacingOccurrences(of: key, with: key == ":3" ? ":4" : "INVALID!") }
+        await desk.compose(target)
+        #expect(server.posts.isEmpty)
+        if key == "auth" { #expect(server.uploads.count == 1) }
+        if key == "401" { #expect(!desk.paired && desk.outgoing == nil) }
+        else if key == "413" { #expect(desk.outgoing?.state == .rejected(413)) }
+        else { #expect(desk.outgoing?.state == .notSent) }
+    }
+}
+
+@MainActor @Test func uploadFIFO() async throws {
+    let server = Backend(), desk = server.desk
+    let target = try await prepared(server)
+    let file = try #require(desk.file(at: target))
+    desk.attach(nil, at: target)
+    desk.edit("first", at: target)
+    server.duringSend = {
+        desk.attach(file, at: target)
+        await desk.compose(target)
+        #expect(server.uploads.isEmpty)
+        desk.edit("third", at: target)
+    }
+    await desk.compose(target)
+    try #require(server.posts.count == 2)
+    #expect(server.posts[0]["attachment_handle"] == nil)
+    #expect(server.posts[1]["attachment_handle"] != nil)
+    #expect(server.posts[1]["thread"] as? String == "slack7")
+    #expect(desk.draft(at: target) == "third")
+    desk.attach(file, at: target)
+    await desk.chatRead(.employee("ash"))
+    let ash = try #require(desk.destination)
+    desk.attach(file, at: target)
+    #expect(desk.file(at: ash) == nil)
+    desk.disconnect()
+    #expect(desk.file(at: target) == nil)
+}
+
+@MainActor @Test func committedMedia() async throws {
+    let server = Backend(), desk = server.desk
+    server.media = "[\(server.metadata)]"
+    await desk.pair("test", port: "9898")
+    await desk.chatRead(.start)
+    let target = try #require(desk.destination)
+    let row = try #require(desk.chat?.timeline.last)
+    #expect(row.text == "")
+    let file = try #require(await desk.download(row, at: target))
+    #expect(file.name == "a.txt" && file.bytes == Data("abc".utf8))
+    let request = try #require(server.downloads.first)
+    #expect(request.httpMethod == "GET" && request.value(forHTTPHeaderField: "Cookie") == server.cookie)
+    #expect(request.url?.path == "/api/v1/chat/fern/attachments/" + String(repeating: "a", count: 64))
+    server.download = "abd"
+    #expect(await desk.download(row, at: target) == nil)
+    server.download = "abc"
+    server.mime = "image/png"
+    #expect(await desk.download(row, at: target) == nil)
+    server.mime = "text/plain"
+    server.status = 404
+    #expect(await desk.download(row, at: target) == nil)
+    server.status = 200
+    server.interrupt = { await desk.chatRead(.employee("ash")) }
+    #expect(await desk.download(row, at: target) == nil)
+    await desk.chatRead(.employee("fern"))
+    server.status = 401
+    #expect(await desk.download(row, at: target) == nil)
+    #expect(!desk.paired)
+}
+
+@MainActor @Test func unavailableMediaKeepsRow() async throws {
+    let server = Backend(), desk = server.desk
+    await desk.pair("test", port: "9898")
+    for bad in ["[{}]", "[\(server.metadata),\(server.metadata)]",
+                "[\(server.metadata.replacingOccurrences(of: "aaaa", with: "../."))]"] {
+        server.media = bad
+        await desk.chatRead(.start)
+        let row = try #require(desk.chat?.timeline.last)
+        #expect(row.mediaUnavailable)
+        let target = try #require(desk.destination)
+        #expect(await desk.download(row, at: target) == nil)
+        #expect(server.downloads.isEmpty)
+    }
 }
