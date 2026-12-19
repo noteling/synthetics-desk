@@ -4,6 +4,7 @@ import SwiftUI
 struct ChatBubble: View {
     let message: ChatMessage
     let previous: ChatMessage.Direction?
+    let next: ChatMessage.Direction?
     let name: String
     let newReply: Bool
     let admin: () -> Void
@@ -31,9 +32,11 @@ struct ChatBubble: View {
                         .padding(.horizontal, 12).padding(.vertical, 8)
                         .background(turn.right ? Color.accentColor.opacity(0.15) : Color.secondary.opacity(0.12),
                                     in: RoundedRectangle(cornerRadius: 12))
-                    Text("\(message.channel) · \(message.receipt.rawValue)")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .help(message.time)
+                    if message.receipt.visible(from: message.direction, next: next) {
+                        Text("\(message.channel) · \(message.receipt.rawValue)")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .help(message.time)
+                    }
                     switch message.kind {
                     case .question: Button("Check Admin → Needs you") { admin() }
                     case .approval: Text("Approval · Use the web desk.")

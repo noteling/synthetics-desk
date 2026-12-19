@@ -157,3 +157,9 @@ extension ChatMessage.Direction {
         (previous != self, previous != nil && previous != self, self == .human)
     }
 }
+
+extension ChatMessage.Receipt {
+    public func visible(from sender: ChatMessage.Direction, next: ChatMessage.Direction?) -> Bool {
+        self == .failed || next != sender
+    }
+}

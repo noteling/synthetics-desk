@@ -9,3 +9,14 @@ import DeskCore
     #expect(turns.map(\.right) == [true, true, false, false, true])
     #expect(ChatMessage.Direction.employee.turn(after: nil).header)
 }
+
+@Test func showLastStatusAndEveryFailure() {
+    for side in [ChatMessage.Direction.human, .employee] {
+        let other: ChatMessage.Direction = side == .human ? .employee : .human
+        for receipt in [ChatMessage.Receipt.accepted, .delivered, .pending, .unavailable, .failed] {
+            #expect(receipt.visible(from: side, next: side) == (receipt == .failed))
+            #expect(receipt.visible(from: side, next: other))
+            #expect(receipt.visible(from: side, next: nil))
+        }
+    }
+}
