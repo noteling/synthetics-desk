@@ -65,7 +65,10 @@ private struct DeskView: View {
                     .disabled(desk.editor != nil || (desk.chat == nil && desk.chatError == nil))
                     Button("Refresh") {
                         Task {
-                            if section == .chat { await desk.chatRead(.start) }
+                            if section == .chat {
+                                await desk.chatRead(.start)
+                                await desk.pollPins()
+                            }
                             else { await desk.refresh() }
                         }
                     }
@@ -103,8 +106,20 @@ private struct DeskView: View {
             .disabled(desk.busy)
             .padding()
             Divider()
-            if let message = desk.message, sample == nil, !desk.paired || section == .admin {
-                Text(message).foregroundStyle(.secondary).padding()
+            if let message = desk.message, sample == nil {
+                HStack {
+                    Text(message).foregroundStyle(.secondary)
+                    if let url = desk.approvalURL {
+                        Link("Review in browser", destination: url)
+                    }
+                }.padding(6)
+            }
+            if let draft = desk.recovery {
+                HStack {
+                    Text("Draft for " + draft.home + " · Copy before dismissing")
+                    ScrollView { Text(draft.answer).textSelection(.enabled) }.frame(height: 48)
+                    Button("Dismiss draft") { desk.dismissRecovery() }
+                }.padding(6)
             }
             if let sample {
                 if let chat, chat.section == .chat {
@@ -130,6 +145,12 @@ private struct DeskView: View {
                         } description: {
                             Text("Choose Refresh to reload chat or Admin to check your inbox.")
                         }
+                    }
+                }.task(id: phase) {
+                    guard phase == .active else { return }
+                    while !Task.isCancelled {
+                        await Task { await desk.pollPins() }.value
+                        do { try await Task.sleep(for: .seconds(8)) } catch { return }
                     }
                 }.task(id: phase) {
                     guard phase == .active else { return }
@@ -326,13 +347,13 @@ private struct LiveRow: View {
             if item.canAnswer {
                 Button("Review question") { Task { await desk.open(item) } }
                     .buttonStyle(.bordered)
-                    .disabled(desk.busy || desk.editor != nil)
+                    .disabled(desk.busy || desk.editor != nil || desk.recovery != nil)
             }
         }
     }
 }
 
-private struct LiveAnswer: View {
+struct LiveAnswer: View {
     let desk: DeskSession
     let editor: DeskSession.Editor
     let suggestion: Bool
@@ -341,6 +362,9 @@ private struct LiveAnswer: View {
     var body: some View {
         Text(editor.question.body).textSelection(.enabled)
         if let result = desk.result {
+            if case .received = result {
+                Label("Answer sent", systemImage: "checkmark.circle")
+            }
             Text(result.description).textSelection(.enabled)
             if case .unconfirmed(let bytes) = result {
                 if let payload = try? JSONDecoder().decode([String: String].self, from: bytes),
@@ -363,6 +387,13 @@ private struct LiveAnswer: View {
             if suggestion {
                 Text("Replies only, not approvals.").foregroundStyle(.secondary)
             }
+            if !suggestion && draft.isEmpty {
+                HStack {
+                    Text("Insert text:").foregroundStyle(.secondary)
+                    Button("Yes") { draft = "Yes" }
+                    Button("No") { draft = "No" }
+                }.buttonStyle(.bordered)
+            }
             HStack {
                 if suggestion {
                     Button("Yes") { submit("yes") }
@@ -370,7 +401,7 @@ private struct LiveAnswer: View {
                 } else {
                     TextField("Your answer", text: $draft, axis: .vertical)
                         .lineLimit(1...5)
-                    Button("Send") { submit(draft) }
+                    Button("Send answer") { submit(draft) }
                         .disabled((try? editor.question.submission(answer: draft)) == nil)
                 }
                 Button("Cancel") { desk.close() }

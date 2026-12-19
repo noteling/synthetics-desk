@@ -8,6 +8,8 @@ struct ChatBrowser: View {
     let admin: () -> Void
 
 
+    private var navigationLocked: Bool { desk?.busy == true || desk?.editor != nil }
+
     var body: some View {
         HStack(spacing: 0) {
             List(selection: Binding(get: { chat.employee?.id }, set: { id in
@@ -15,20 +17,24 @@ struct ChatBrowser: View {
             })) {
                 Section("Employees") {
                     ForEach(chat.employees.rows) { person in
-                        Label(person.name, systemImage: "person.crop.circle").tag(person.id)
+                        Label(person.name, systemImage: "person.crop.circle")
+                            .badge(desk?.pins(for: person.id).count ?? 0).tag(person.id)
                     }
                     if chat.employees.older != nil {
                         Button("More employees") { navigate(.moreEmployees) }
                     }
                 }
             }
-            .disabled(desk?.busy == true).listStyle(.sidebar).frame(width: 200)
+            .disabled(navigationLocked).listStyle(.sidebar).frame(width: 200)
             Divider()
             VStack(spacing: 0) {
                 if let person = chat.employee {
-                    header(person).disabled(desk?.busy == true)
+                    header(person).disabled(navigationLocked)
                     Divider()
-                    transcript(person).disabled(desk?.busy == true)
+                    if let desk {
+                        QuestionShelf(desk: desk, employee: person.id)
+                    }
+                    transcript(person).disabled(navigationLocked)
                 } else {
                     ContentUnavailableView("No employees enabled", systemImage: "person.2")
                 }
@@ -150,5 +156,51 @@ struct SubmissionView: View {
                 Button("Dismiss") { desk.dismissChat(sent.id) }
             }
         }.padding()
+    }
+}
+
+private struct QuestionShelf: View {
+    let desk: DeskSession
+    let employee: String
+
+    var body: some View {
+        let pins = desk.pins(for: employee)
+        if desk.pinsUnavailable {
+            Text("Inbox unavailable · Questions may be out of date").font(.caption)
+        }
+        if !pins.isEmpty || desk.editor != nil {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("Needs you", systemImage: "pin.fill").font(.headline)
+                    if let editor = desk.editor {
+                        LiveAnswer(desk: desk, editor: editor, suggestion: false)
+                            .id(editor.id).disabled(desk.busy)
+                    } else {
+                        ForEach(pins) { pin in
+                            HStack {
+                                if let item = pin.item {
+                                    VStack(alignment: .leading) {
+                                        Text(item.title).textSelection(.enabled)
+                                        if let project = item.ref.project {
+                                            Text(project).font(.caption)
+                                        }
+                                    }
+                                    Spacer()
+                                    Button("Review question") { Task { await desk.openPin(item) } }
+                                        .buttonStyle(.borderedProminent)
+                                        .disabled(desk.busy || desk.recovery != nil)
+                                } else {
+                                    Text("Question unavailable · Status unknown")
+                                }
+                            }
+                        }
+                        Text("Chat messages don’t answer these questions.").font(.caption)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(12)
+            }
+            .frame(height: desk.editor == nil ? 108 : 166)
+            .background(.orange.opacity(0.13))
+            Divider()
+        }
     }
 }
