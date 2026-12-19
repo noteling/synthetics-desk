@@ -2,6 +2,7 @@ import DeskCore
 import SwiftUI
 
 struct ChatBrowser: View {
+    @Environment(\.scenePhase) private var phase
     let chat: Conversations
     let desk: DeskSession?
     let navigate: (ChatRead) -> Void
@@ -20,7 +21,7 @@ struct ChatBrowser: View {
         HStack(spacing: 0) {
             EmployeeSidebar(people: chat.employees.rows, selected: chat.employee?.id,
                             more: chat.employees.older != nil, fresh: desk?.chatError == nil,
-                            unread: [], pins: { desk?.pins(for: $0).count ?? 0 }, navigate: navigate)
+                            unread: desk?.unread ?? [], pins: { desk?.pins(for: $0).count ?? 0 }, navigate: navigate)
                 .disabled(navigationLocked)
             Divider()
             VStack(spacing: 0) {
@@ -84,6 +85,12 @@ struct ChatBrowser: View {
     }
 
     private func transcript(_ person: ChatEmployee) -> some View {
+        GeometryReader { viewport in
+            messages(person, height: viewport.size.height)
+        }
+    }
+
+    private func messages(_ person: ChatEmployee, height: CGFloat) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 6) {
                 if chat.history?.older != nil {
@@ -98,9 +105,24 @@ struct ChatBrowser: View {
                     ChatBubble(message: message, previous: index == 0 ? nil : rows[index - 1].direction,
                                next: index + 1 < rows.count ? rows[index + 1].direction : nil,
                                name: person.name, newReply: chat.replyBadges.contains(message.id), admin: admin)
+                    .background {
+                        if let desk, let target = desk.destination, desk.chatError == nil,
+                           desk.unread.contains(person.id), message.direction == .employee,
+                           message.id == person.latest_reply_id {
+                            GeometryReader { row in
+                                let frame = row.frame(in: .named("timeline"))
+                                let visible = height > 0 && frame.height > 0 && frame.maxY > 0 && frame.minY < height
+                                Color.clear.onChange(of: visible && phase == .active, initial: true) { _, showing in
+                                    guard showing else { return }
+                                    desk.viewed(message.id, at: target, active: phase == .active, visible: visible)
+                                }
+                            }
+                        }
+                    }
                 }
             }.padding()
         }
+        .coordinateSpace(name: "timeline")
         .defaultScrollAnchor(.bottom)
         .id(person.id)
     }

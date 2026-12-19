@@ -29,6 +29,7 @@ public struct ChatEmployee: Decodable, Identifiable, Equatable {
     public enum Route: String, Decodable { case configured, unavailable }
     public let id, name: String
     public let route: Route
+    public let latest_reply_id: String?
     private struct Processing: Decodable, Equatable {
         let state, message_id: String
         let started_at: String?
