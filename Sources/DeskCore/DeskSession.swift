@@ -49,7 +49,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     public private(set) var busy = false {
         didSet {
             if busy { readID = nil; pinReadID = nil }
-            else if typingExpired { expireTypingSession() }
+            else if sideRequestExpired { expireAfterSideRequest() }
         }
     }
     private var batchTarget: Destination?
@@ -60,7 +60,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     @ObservationIgnored private var idle: Task<Void, Never>?
     @ObservationIgnored private var signal: Task<Void, Never>?
     private var burst = UUID()
-    private var typingExpired = false
+    private var sideRequestExpired = false
     private var pairing = UUID()
     private var dots = ReplyDots()
     public var unread: Set<String> { dots.unread }
@@ -71,6 +71,53 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         else { return }
         dots.viewed(target.employee, reply: reply, active: active, visible: visible)
     }
+    private struct DisplayKey: Hashable {
+        let target: Destination
+        let id: String
+    }
+    @ObservationIgnored private var displaying = Set<DisplayKey>()
+    @ObservationIgnored private var delivered = Set<DisplayKey>()
+
+    // The visibility event is the evidence. Polling must never generate a receipt.
+    public func display(_ id: String, at target: Destination, active: Bool, visible: Bool) async {
+        let key = DisplayKey(target: target, id: id)
+        func eligible() -> Bool {
+            target == destination && chatError == nil && !sideRequestExpired &&
+                chat?.timeline.contains { $0.id == id && $0.requiresDisplay } == true
+        }
+        guard active, visible, valid(target.employee), eligible(),
+              !delivered.contains(key), displaying.insert(key).inserted else { return }
+        defer { displaying.remove(key) }
+
+        var request = URLRequest(url: URL(string: origin + "/api/v1/chat/" + target.employee + "/display")!)
+        request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        struct Auth: Decodable { let nonce, token: String }
+        guard let bytes = await displayResponse(request, target), eligible(),
+              let auth = try? JSONDecoder().decode(Auth.self, from: bytes),
+              !auth.nonce.isEmpty, !auth.token.isEmpty else { return }
+        request.httpMethod = "POST"
+        request.setValue(origin, forHTTPHeaderField: "Origin")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONEncoder().encode(["nonce": auth.nonce, "token": auth.token, "id": id])
+        struct Receipt: Decodable { let id, receipt: String }
+        guard let data = await displayResponse(request, target),
+              let result = try? JSONDecoder().decode(Receipt.self, from: data),
+              result.id == id, result.receipt == "delivered" else { return }
+        delivered.insert(key)
+    }
+
+    private func displayResponse(_ request: URLRequest, _ target: Destination) async -> Data? {
+        guard let (body, response) = try? await send(request), pairing == target.pairing,
+              response.url == request.url else { return nil }
+        switch response.statusCode {
+        case 200: return body
+        case 401: expireAfterSideRequest()
+        case 404 where destination == target: await chatRead(.poll)
+        default: break
+        }
+        return nil
+    }
+
     private var readID: UUID?
     public private(set) var chat: Conversations?
     public private(set) var chatError: ChatError?
@@ -369,11 +416,13 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     }
 
     private func clear() {
+        delivered.removeAll()
+        displaying.removeAll()
         idle?.cancel()
         signal?.cancel()
         signal = nil
         pulse = TypingPulse()
-        typingExpired = false
+        sideRequestExpired = false
         recovery = nil
         approvalURL = nil
         pinReadID = nil
@@ -570,7 +619,7 @@ extension DeskSession {
         signal = Task { [weak self, burst, previous = signal] in
             await previous?.value
             guard let self, self.pairing == target.pairing, valid(target.employee),
-                  !self.typingExpired, ContinuousClock.now < deadline,
+                  !self.sideRequestExpired, ContinuousClock.now < deadline,
                   !active || (self.destination == target && self.burst == burst) else { return }
             var request = URLRequest(url: URL(string: self.origin + "/api/v1/chat/employees/" +
                                              target.employee + "/typing")!)
@@ -596,13 +645,13 @@ extension DeskSession {
     private func typingResponse(_ request: URLRequest, _ target: Destination, expecting: Int) async -> Data? {
         guard let (body, response) = try? await send(request), pairing == target.pairing,
               response.url == request.url else { return nil }
-        if response.statusCode == 401 { expireTypingSession() }
+        if response.statusCode == 401 { expireAfterSideRequest() }
         return response.statusCode == expecting ? body : nil
     }
 
-    private func expireTypingSession() {
+    private func expireAfterSideRequest() {
         // Let an in-flight submission finish handling its receipt first.
-        guard !busy else { typingExpired = true; return }
+        guard !busy else { sideRequestExpired = true; return }
         clear()
         message = ChatError.expired.description
     }

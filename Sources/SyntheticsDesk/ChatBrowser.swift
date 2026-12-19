@@ -106,11 +106,15 @@ struct ChatBrowser: View {
                                next: index + 1 < rows.count ? rows[index + 1].direction : nil,
                                name: person.name, newReply: chat.replyBadges.contains(message.id), admin: admin,
                                viewportHeight: height, active: phase == .active,
-                               observeReply: desk?.chatError == nil && desk?.unread.contains(person.id) == true &&
-                                   message.direction == .employee && message.id == person.latest_reply_id,
+                               observeReply: desk?.chatError == nil && (message.requiresDisplay ||
+                                   desk?.unread.contains(person.id) == true &&
+                                   message.direction == .employee && message.id == person.latest_reply_id),
                                onViewed: { [target = desk?.destination] in
-                                   guard let desk, let target else { return }
-                                   desk.viewed(message.id, at: target, active: phase == .active, visible: true)
+                                   guard let desk, let target, phase == .active else { return }
+                                   desk.viewed(message.id, at: target, active: true, visible: true)
+                                   if message.requiresDisplay {
+                                       Task { await desk.display(message.id, at: target, active: true, visible: true) }
+                                   }
                                })
                 }
             }.padding()
