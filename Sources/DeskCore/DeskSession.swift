@@ -42,7 +42,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     private var cookie: String?
     public var paired: Bool { cookie != nil }
     public private(set) var busy = false {
-        didSet { if busy { readID = nil } }
+        didSet { if busy { readID = nil; pinReadID = nil } }
     }
     private var batchTarget: Destination?
     private var queued = [String]()
@@ -52,7 +52,14 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     private var readID: UUID?
     public private(set) var chat: Conversations?
     public private(set) var chatError: ChatError?
-    public private(set) var inbox: Inbox?
+    private var pinBoard = PinBoard()
+    public func pins(for employee: String) -> [QuestionPin] {
+        pinBoard.rows.filter { $0.employee == employee }
+    }
+
+    public private(set) var inbox: Inbox? {
+        didSet { pinBoard.update(inbox) }
+    }
     public private(set) var message: String?
 
     typealias Send = @MainActor (URLRequest) async throws -> (Data, HTTPURLResponse)
@@ -117,11 +124,25 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         await loadInbox()
     }
 
-    private func loadInbox() async {
+    private var pinReadID: UUID?
+    public private(set) var pinsUnavailable = false
+
+    // A background inbox read neither takes the composer lock nor displaces
+    // chat history. Exclusive requests invalidate it before suspension.
+    public func pollPins() async {
+        guard paired, !busy, editor == nil, pinReadID == nil else { return }
+        let id = UUID()
+        pinReadID = id
+        defer { if pinReadID == id { pinReadID = nil } }
+        await loadInbox(poll: id)
+    }
+
+    private func loadInbox(poll: UUID? = nil) async {
         var request = URLRequest(url: URL(string: origin + "/api/v1/inbox")!)
         request.setValue(cookie, forHTTPHeaderField: "Cookie")
         do {
             let (data, response) = try await send(request)
+            guard poll == pinReadID else { return }
             guard response.url == request.url else { throw URLError(.badServerResponse) }
             if response.statusCode == 401 {
                 clear()
@@ -134,8 +155,12 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             guard response.statusCode == 200 else { throw URLError(.badServerResponse) }
             inbox = nil
             inbox = try JSONDecoder().decode(Inbox.self, from: data).validated()
-            message = nil
+            pinsUnavailable = false
+            if poll == nil { message = nil }
         } catch {
+            guard poll == pinReadID else { return }
+            pinsUnavailable = true
+            if poll != nil { return }
             message = "Check that Answer Desk is running on port \(port), then choose Refresh."
         }
     }
@@ -144,14 +169,28 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         public let id = UUID()
         public let itemID: String
         public let question: Question
+        fileprivate let key: QuestionPin.ID
         fileprivate let url: URL
     }
 
     public private(set) var editor: Editor?
     public private(set) var result: Reply?
 
+    public private(set) var approvalURL: URL?
+    public struct Recovery {
+        public let home, answer: String
+    }
+    public private(set) var recovery: Recovery?
+    public func dismissRecovery() { recovery = nil }
+
+    public func openPin(_ item: Item) async {
+        guard let employee = chat?.employee,
+              pins(for: employee.id).contains(where: { $0.item == item }) else { return }
+        await open(item)
+    }
+
     public func open(_ item: Item) async {
-        guard paired, !busy, editor == nil, item.canAnswer,
+        guard paired, !busy, editor == nil, recovery == nil, item.canAnswer,
               let url = URL(string: origin + "/api/v1/q/\(item.home)/\(item.ref.id)") else { return }
         guard inbox?.containsUniqueTarget(item) == true else {
             message = "Question changed or ambiguous. Try Refresh."
@@ -161,6 +200,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         defer { busy = false }
         var request = URLRequest(url: url)
         request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        approvalURL = nil
         message = nil
         defer {
             if editor == nil && message == nil { message = "Couldn’t open this question. Try Refresh." }
@@ -174,6 +214,9 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
                 return
             }
             if failure == .pairAgain { clear() }
+            if failure == .approvalRequired {
+                approvalURL = URL(string: origin + "/q/\(item.home)/\(item.ref.id)")
+            }
             message = failure.description
             return
         }
@@ -183,7 +226,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
                   !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
               }) else { return }
         message = nil
-        editor = Editor(itemID: item.id, question: question, url: url)
+        editor = Editor(itemID: item.id, question: question, key: .init(item), url: url)
     }
 
     public func close() {
@@ -217,7 +260,18 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             return
         }
         let reply = Reply(status: response.statusCode, body: data, submitted: bytes)
-        if reply == .refresh {
+        if case .received = reply { pinBoard.accept(target.key) }
+        if response.statusCode == 409 {
+            // Never replay a refused answer against a refreshed nonce.
+            if let payload = try? JSONDecoder().decode([String:String].self, from: bytes),
+               let answer = payload["answer"] {
+                recovery = Recovery(home: target.key.home, answer: answer)
+            }
+            await refreshAfterClosure()
+            if paired && reply != .refresh {
+                message = reply == .conflict ? reply.description : "Answer refused. Check the inbox."
+            }
+        } else if reply == .refresh {
             await refreshAfterClosure()
         } else if reply == .pairAgain {
             clear()
@@ -242,7 +296,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     // Navigation can displace a poll, never vice versa. Exclusive operations
     // invalidate reads before suspension, including inbox and answer requests.
     public func chatRead(_ action: ChatRead) async {
-        guard !busy else { return }
+        guard !busy, editor == nil else { return }
         await readChat(action)
     }
 
@@ -289,6 +343,11 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     }
 
     private func clear() {
+        recovery = nil
+        approvalURL = nil
+        pinReadID = nil
+        pinsUnavailable = false
+        pinBoard = PinBoard()
         pairing = UUID()
         drafts.removeAll()
         queued.removeAll()

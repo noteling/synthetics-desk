@@ -97,3 +97,23 @@ Merge new rows by ID through the previous newest row, preserving older
 pages and their cursor. If four pages cannot bridge a burst, restart from
 those fresh pages rather than display a gap. A complete response replaces
 the collection. Explicit Refresh starts over.
+
+## Needs you in chat
+
+Poll the paired inbox separately every eight seconds in active Chat, skipping
+exclusive operations and answer review. A unique answerable needs_you target
+(home, ref.id) appears above all threads of its explicitly linked employee.
+The optional employee_id must match a chat employee ID. Old servers and
+unlinked questions still use Admin: chat rows do not supply a home, and
+display names aren't identifiers. An omitted pin becomes an unavailable
+placeholder, not an answered question.
+
+Review loads the full question and pauses navigation and chat submission
+until closed. Yes/No insert editable text, never approve or send. Only a
+tracked answer receipt removes the pin and confirms submission. A refused
+POST (409) refreshes the inbox and keeps text to copy; an uncertain result
+allows identical manual retry. For browser-only approvals follow the local
+link (separate browser pairing may be needed). Ordinary messages never
+answer questions. New employee messages observed on active thread refresh
+get a quiet inline badge until reopening; not a global unread count.
+Alert actions are fixture-only in AnswerTests; no OS notifications.
