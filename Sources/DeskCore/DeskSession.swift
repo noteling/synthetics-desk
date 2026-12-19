@@ -47,12 +47,20 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     private var cookie: String?
     public var paired: Bool { cookie != nil }
     public private(set) var busy = false {
-        didSet { if busy { readID = nil; pinReadID = nil } }
+        didSet {
+            if busy { readID = nil; pinReadID = nil }
+            else if typingExpired { expireTypingSession() }
+        }
     }
     private var batchTarget: Destination?
     private var queued = [String]()
     public var queuedCount: Int { queued.count }
     private var drafts = [Destination: String]()
+    @ObservationIgnored private var pulse = TypingPulse()
+    @ObservationIgnored private var idle: Task<Void, Never>?
+    @ObservationIgnored private var signal: Task<Void, Never>?
+    private var burst = UUID()
+    private var typingExpired = false
     private var pairing = UUID()
     private var dots = ReplyDots()
     public var unread: Set<String> { dots.unread }
@@ -333,6 +341,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
                 return data
             }
             guard readID == id else { return }
+            if updated.employee?.id != destination?.employee { stopTyping() }
             chat = updated
             dots.refresh(updated.employees.rows)
             if let outgoing, let employee = updated.employee,
@@ -347,6 +356,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
                 clear()
                 message = failure.description
             } else {
+                stopTyping()
                 if action != .poll || failure != .unavailable { chat = nil; dots = ReplyDots() }
                 chatError = failure
             }
@@ -359,6 +369,11 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     }
 
     private func clear() {
+        idle?.cancel()
+        signal?.cancel()
+        signal = nil
+        pulse = TypingPulse()
+        typingExpired = false
         recovery = nil
         approvalURL = nil
         pinReadID = nil
@@ -475,7 +490,17 @@ extension DeskSession {
 
     public func edit(_ text: String, at target: Destination) {
         guard target == destination else { return }
+        guard !text.utf8.elementsEqual(draft(at: target).utf8) else { return }
         drafts[target] = text.isEmpty ? nil : text
+        guard !text.isEmpty, chatError == nil else { stopTyping(); return }
+        if pulse.edit(at: .now) { enqueueTyping(true, target) }
+        idle?.cancel()
+        idle = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            guard !Task.isCancelled, let self, self.destination == target,
+                  self.pulse.stopIfIdle(at: .now) else { return }
+            self.enqueueTyping(false, target)
+        }
     }
 
     public func draft(at target: Destination) -> String { drafts[target] ?? "" }
@@ -493,6 +518,7 @@ extension DeskSession {
         let text = draft(at: target)
         guard target == destination, canCompose, valid(target.employee),
               ChatSubmission.allowed(text) else { return }
+        stopTyping()
         drafts[target] = nil
         if busy {
             queued.append(text)
@@ -527,5 +553,57 @@ extension DeskSession {
             guard paired, !queued.isEmpty else { return }
             next = ChatSubmission(employee: first.employee, thread: thread, text: queued.removeFirst())
         }
+    }
+}
+
+extension DeskSession {
+    private func stopTyping() {
+        idle?.cancel()
+        if pulse.stop(), let target = destination { enqueueTyping(false, target) }
+    }
+
+    // Serialize hints separately from submissions. Never replay old activity
+    // after a slow connection, a switch or a new pairing.
+    private func enqueueTyping(_ active: Bool, _ target: Destination) {
+        if !active { burst = UUID() }
+        let deadline = ContinuousClock.now + .seconds(3)
+        signal = Task { [weak self, burst, previous = signal] in
+            await previous?.value
+            guard let self, self.pairing == target.pairing, valid(target.employee),
+                  !self.typingExpired, ContinuousClock.now < deadline,
+                  !active || (self.destination == target && self.burst == burst) else { return }
+            var request = URLRequest(url: URL(string: self.origin + "/api/v1/chat/employees/" +
+                                             target.employee + "/typing")!)
+            request.timeoutInterval = 2
+            request.setValue(self.cookie, forHTTPHeaderField: "Cookie")
+            struct Auth: Decodable { let nonce, token: String }
+            guard let data = await self.typingResponse(request, target, expecting: 200),
+                  ContinuousClock.now < deadline, !active || (self.destination == target && self.burst == burst),
+                  let auth = try? JSONDecoder().decode(Auth.self, from: data),
+                  [auth.nonce, auth.token].allSatisfy({
+                      !$0.isEmpty && $0.utf8.allSatisfy { (33...126).contains($0) }
+                  }) else { return }
+            request.httpMethod = "POST"
+            request.setValue(self.origin, forHTTPHeaderField: "Origin")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue(auth.nonce, forHTTPHeaderField: "X-Desk-Nonce")
+            request.setValue(auth.token, forHTTPHeaderField: "X-Desk-Token")
+            request.httpBody = Data("{\"typing\":\(active)}".utf8)
+            _ = await self.typingResponse(request, target, expecting: 204)
+        }
+    }
+
+    private func typingResponse(_ request: URLRequest, _ target: Destination, expecting: Int) async -> Data? {
+        guard let (body, response) = try? await send(request), pairing == target.pairing,
+              response.url == request.url else { return nil }
+        if response.statusCode == 401 { expireTypingSession() }
+        return response.statusCode == expecting ? body : nil
+    }
+
+    private func expireTypingSession() {
+        // Let an in-flight submission finish handling its receipt first.
+        guard !busy else { typingExpired = true; return }
+        clear()
+        message = ChatError.expired.description
     }
 }
