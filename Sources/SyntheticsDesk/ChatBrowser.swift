@@ -101,7 +101,13 @@ struct ChatBrowser: View {
                 }
                 ForEach(chat.timeline) { message in
                     VStack(alignment: .leading, spacing: 5) {
-                        Text(message.direction == .human ? "You" : person.name).font(.headline)
+                        HStack {
+                            Text(message.direction == .human ? "You" : person.name).font(.headline)
+                            if chat.replyBadges.contains(message.id) {
+                                Text("New reply").font(.caption).foregroundStyle(.secondary)
+                                    .padding(.horizontal, 6).background(.quaternary, in: Capsule())
+                            }
+                        }
                         Text(message.text).textSelection(.enabled)
                         Text("\(message.channel) · \(message.time) · \(message.receipt.rawValue)")
                             .font(.caption).foregroundStyle(.secondary)

@@ -483,18 +483,61 @@ import Testing
     await desk.pair("code")
     await desk.chatRead(.start)
     let row = try #require(desk.inbox?.needs_you.first)
+    let alert = AlertFixture(employee: "ash", home: row.home, question: row.ref.id)
     #expect(desk.chat?.employee?.name == "Fern")
-    await desk.openPin(row)
+    await alert.review(desk)
     #expect(server.calls.isEmpty)
     desk.close()
     await desk.chatRead(.employee("ash"))
     #expect(desk.chat?.employee?.name == "Fern")
     #expect(desk.chat?.employee?.route == .unavailable && desk.chat?.timeline.isEmpty == true)
     await desk.openPin(try #require(desk.inbox?.needs_you.last))
+    let snapshot = server.snapshot
+    server.snapshot = try cardFixture([]).snapshot
+    await desk.pollPins()
+    await alert.review(desk)
+    server.snapshot = snapshot
+    await desk.pollPins()
     #expect(server.calls.isEmpty)
     desk.close()
-    await desk.openPin(row)
+    await alert.review(desk)
     #expect(server.calls.count == 1 && desk.editor != nil)
     await desk.chatRead(.employee("fern"))
     #expect(desk.chat?.employee?.id == "ash")
+}
+
+// Test-only alert center: persist an opaque target through a poll, but
+// re-resolve the binding at action time. No OS permission or saved content.
+@MainActor private struct AlertFixture {
+    let employee: String
+    let home: String
+    let question: String
+
+    func review(_ desk: DeskSession) async {
+        if let row = desk.pins(for: employee).compactMap({ $0.item }).first(where: {
+            $0.home == home && $0.ref.id == question
+        }) {
+            await desk.openPin(row)
+        }
+    }
+}
+
+@MainActor @Test func foregroundRefreshWinsOverLatePoll() async throws {
+    let old = try Server(), fresh = try cardFixture([("south","ash")])
+    var desk: DeskSession!
+    desk = DeskSession { request in
+        let pair = request.url!.path == "/pair"
+        var data = fresh.snapshot
+        if request.url!.path == "/api/v1/inbox" && !desk.busy {
+            old.loads += 1
+            data = old.snapshot
+            await desk.refresh()
+        }
+        return (data, HTTPURLResponse(url: request.url!, statusCode: pair ? 303 : 200,
+            httpVersion: nil, headerFields: ["Set-Cookie":old.cookie])!)
+    }
+    await desk.openChat("sample", port: "8766")
+    await desk.pollPins()
+    #expect(old.loads == 1)
+    #expect(desk.inbox?.needs_you.first?.home == "south")
 }

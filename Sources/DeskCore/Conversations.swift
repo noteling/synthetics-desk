@@ -9,6 +9,8 @@ public struct Conversations {
     public private(set) var threads: ChatPage<ChatThread>?
     public private(set) var thread: ChatThread?
     public private(set) var history: ChatPage<ChatMessage>?
+    // Local to the open thread; not a server read receipt.
+    public private(set) var replyBadges = Set<String>()
     public var timeline: [ChatMessage] { Array((history?.rows ?? []).reversed()) }
 
     private let source: ChatSample?
@@ -111,6 +113,7 @@ extension Conversations {
             next.threads = try await first("/api/v1/chat/\(id)/threads", read)
             return try await load(.thread(next.threads?.rows.first?.id), from: next, using: read)
         case .thread(let id):
+            next.replyBadges.removeAll()
             next.thread = nil
             next.history = nil
             if let id {
@@ -128,7 +131,14 @@ extension Conversations {
                 }
             }
             if let history = next.history {
-                next.history = try await refreshed(history, read)
+                let page = try await refreshed(history, read)
+                let existing = Set(history.rows.map(\.id))
+                next.replyBadges = Set(page.rows.compactMap { row in
+                    guard row.direction == .employee, row.kind == .message,
+                          !existing.contains(row.id) || next.replyBadges.contains(row.id) else { return nil }
+                    return row.id
+                })
+                next.history = page
             }
         case .moreEmployees:
             next.employees = try await more(next.employees, read)
