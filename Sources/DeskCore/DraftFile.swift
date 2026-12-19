@@ -72,3 +72,32 @@ public struct DraftFile: Sendable {
               CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete else { throw invalid }
     }
 }
+
+extension DraftFile {
+    public init(local url: URL) throws {
+        let unreadable = Refusal("Choose a readable local file, not a folder or link.")
+        guard url.isFileURL, url.host?.isEmpty != false, !url.path.utf8.contains(0) else { throw unreadable }
+        let fd = open(url.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW)
+        guard fd >= 0 else { throw unreadable }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? file.close() }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { throw unreadable }
+        var bytes = Data()
+        while bytes.count <= Self.limit {
+            guard let chunk = try file.read(upToCount: Self.limit + 1 - bytes.count), !chunk.isEmpty else { break }
+            bytes.append(chunk)
+        }
+        try self.init(name: url.lastPathComponent, bytes: bytes)
+    }
+
+    public static func capture(_ write: (URL) throws -> Bool) throws -> DraftFile? {
+        let manager = FileManager.default
+        let dir = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        guard mkdir(dir.path, 0o700) == 0 else { throw Refusal("Could not prepare a private capture folder.") }
+        defer { try? manager.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("Screenshot.png")
+        guard try write(url) else { return nil }
+        return try DraftFile(local: url)
+    }
+}

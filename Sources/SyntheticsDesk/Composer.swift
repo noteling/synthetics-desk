@@ -11,6 +11,18 @@ struct MessageBody: View {
 final class DraftView: NSTextView {
     var changed: (String) -> Void = { _ in }
     var send: () -> Void = {}
+    var pasteAttachment: (NSPasteboard) -> Bool = { _ in false }
+
+    override func paste(_ sender: Any?) {
+        if !pasteAttachment(.general) { super.paste(sender) }
+    }
+
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(paste(_:)),
+           NSPasteboard.general.availableType(from: [.fileURL, .png, .init("public.jpeg")]) != nil { return true }
+        return super.validateUserInterfaceItem(item)
+    }
+
     private let localUndo = UndoManager()
     override var undoManager: UndoManager? { localUndo }
 
@@ -52,6 +64,7 @@ final class DraftView: NSTextView {
 struct Composer: NSViewRepresentable {
     @Binding var text: String
     let maximum: CGFloat
+    let pasteAttachment: (NSPasteboard) -> Bool
     let send: () -> Void
 
     func makeNSView(context: Context) -> NSScrollView {
@@ -81,6 +94,7 @@ struct Composer: NSViewRepresentable {
         guard let view = scroll.documentView as? DraftView else { return }
         view.changed = { text = $0 }
         view.send = send
+        view.pasteAttachment = pasteAttachment
         if !view.hasMarkedText(), view.string != text {
             view.string = text
             view.undoManager?.removeAllActions()

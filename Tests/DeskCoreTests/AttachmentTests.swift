@@ -59,3 +59,45 @@ private func picture(_ width: Int, _ height: Int, _ type: String = "public.png")
         #expect(check("x.png", image).contains("dimensions"))
     }
 }
+
+@Test func intakeSnapshot() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let url = dir.appendingPathComponent("report.md")
+    try Data("first".utf8).write(to: url)
+    let file = try DraftFile(local: url)
+    try Data("second".utf8).write(to: url)
+    #expect(file.name == "report.md")
+    #expect(file.bytes == Data("first".utf8))
+    let link = dir.appendingPathComponent("link.md")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: url)
+    #expect(throws: (any Error).self) { try DraftFile(local: link) }
+    #expect(throws: (any Error).self) { try DraftFile(local: dir) }
+    try Data(repeating: 65, count: DraftFile.limit + 1).write(to: url)
+    #expect(throws: (any Error).self) { try DraftFile(local: url) }
+}
+
+@Test func captureCleanup() throws {
+    let image = try picture(4, 4)
+    for mode in 0...2 {
+        var folder: URL?
+        let result = Result {
+            try DraftFile.capture { url in
+                folder = url.deletingLastPathComponent()
+                let attrs = try FileManager.default.attributesOfItem(atPath: folder!.path)
+                #expect(attrs[.posixPermissions] as? Int == 0o700)
+                try (mode == 2 ? Data("invalid".utf8) : image).write(to: url)
+                return mode != 1
+            }
+        }
+        let dir = try #require(folder)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        #expect(!FileManager.default.fileExists(atPath: dir.path))
+        switch mode {
+        case 0: #expect(try result.get()?.bytes == image)
+        case 1: #expect(try result.get() == nil)
+        default: #expect(throws: (any Error).self) { try result.get() }
+        }
+    }
+}

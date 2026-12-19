@@ -46,21 +46,8 @@ struct ChatBrowser: View {
                         SubmissionView(desk: desk, sent: sent)
                     }
                     if let target = desk.destination {
-                        HStack {
-                            Composer(text: Binding(
-                                get: { desk.draft(at: target) },
-                                set: { desk.edit($0, at: target) }
-                            ), maximum: maximum) { Task { await desk.compose(target) } }
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
-                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
-                            .help("Return sends · Shift-Return adds a line · ⌘B bold · ⌘I italic")
-                            Button("Send") {
-                                guard (NSApp.keyWindow?.firstResponder as? DraftView)?.hasMarkedText() != true else { return }
-                                Task { await desk.compose(target) }
-                            }
-                                .buttonStyle(.borderedProminent)
-                                .disabled(!desk.canCompose || !ChatSubmission.allowed(desk.draft(at: target)))
-                        }.padding().id(target)
+                        AttachmentComposer(desk: desk, target: target, maximum: maximum)
+                            .id(target)
                     }
                 } else {
                     HStack {
@@ -134,6 +121,7 @@ struct SubmissionView: View {
         case .held: "Queue paused · not sent"
         case .pending: "Sending…"
         case .notSent: "Not sent. Copy your text before dismissing."
+        case .rejected(507): "Storage full · attachment not sent"
         case .rejected: "Request rejected. Copy your text before dismissing."
         case .accepted: "Stored · waiting for history"
         case .unconfirmed: "Send unconfirmed · dismissing loses retry, not the message"
@@ -144,6 +132,7 @@ struct SubmissionView: View {
         HStack {
             VStack(alignment: .leading) {
                 Text("To \(sent.employee) · \(status)").font(.caption)
+                if let file = sent.file { Label(file.name, systemImage: "paperclip").lineLimit(1) }
                 Text(sent.text).textSelection(.enabled).lineLimit(3)
             }
             Spacer()
@@ -153,7 +142,7 @@ struct SubmissionView: View {
             if sent.state == .held {
                 Button("Send queued") { Task { await desk.retrySubmission(sent.id) } }
             }
-            if sent.state == .unconfirmed {
+            if sent.state == .unconfirmed || (sent.state == .notSent && sent.file != nil) {
                 Button("Retry identical message") { Task { await desk.retrySubmission(sent.id) } }
             }
             if sent.state != .pending && !desk.busy {

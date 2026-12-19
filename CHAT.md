@@ -151,3 +151,23 @@ to the same path with Cookie, Origin and JSON `{nonce,token,id}`. Only a
 ends pairing; on 404 request a timeline refresh. No retry loop or resend.
 A later display can try an unconfirmed receipt again. Polls, notifications
 and local unread indicators alone never acknowledge delivery.
+
+### Attach a file (paired DM only; requires attachment-capable engine)
+
+Use the paperclip, drop one file on the composer, paste a file or PNG/JPEG,
+or use the camera for a region screenshot. Capture requires Screen Recording;
+cancel to keep the current draft. The private capture directory is removed
+after capture, cancellation or validation failure. Check the preview before
+sending. One attachment per message; another replaces it. An invalid selection
+clears the attachment with an explanation. Add an optional caption in the
+normal message field. PNG/JPEG, UTF-8 TXT/MD/CSV and PDF (download only)
+are accepted, up to 10 MiB each. No upload on selection.
+
+Send queues an in-memory snapshot. GET /api/v1/chat/{employee}/attachments
+for nonce and token, then POST raw bytes with X-Desk-Nonce, X-Desk-Token,
+X-Desk-Upload-ID (UUID), X-Desk-Name (unpadded base64url), Origin and
+content type/length. Check returned name, size, MIME, SHA-256 and handle
+before including attachment_handle in /send. Explicit retry alone can
+repeat staging with the same upload ID; after successful staging it reuses
+the handle and original send request ID. Dismissing a failed attachment
+discards the snapshot; keep your original.
