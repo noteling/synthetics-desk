@@ -4,6 +4,10 @@ import Testing
 
 @MainActor private final class Backend {
     let cookie = "desk=" + String(repeating: "aa", count: 32)
+    var uploads = [URLRequest]()
+    var uploadStatus = 200
+    var uploadAuth = #"{"nonce":"fresh","token":"tok"}"#
+    var metadata = #"{"handle":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"a.txt","mime":"text/plain","size":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}"#
     var status = 200
     var postStatus = 200
     var duringSend: (() async -> Void)?
@@ -33,6 +37,10 @@ import Testing
                 return reply(auth, Data(#"{"nonce":"n\#(signals.count)","token":"t"}"#.utf8))
             }
             return reply(204, Data())
+        case "/api/v1/chat/fern/attachments":
+            uploads.append(request)
+            if request.httpMethod == "GET" { return reply(200, Data(uploadAuth.utf8)) }
+            return reply(uploadStatus, Data(metadata.utf8))
         case "/api/v1/chat/fern/send":
             if request.httpMethod == "POST" {
                 posts.append(try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any])
@@ -516,4 +524,97 @@ import Testing
     #expect(await eventually { server.signals.count >= 3 })
     #expect(server.signals.map(\.httpMethod) == ["GET","GET","POST"])
     #expect(server.signals.last?.httpBody == Data(#"{"typing":false}"#.utf8))
+}
+
+@MainActor private func prepared(_ server: Backend) async throws -> DeskSession.Destination {
+    let desk = server.desk
+    await desk.pair("test", port: "9898")
+    await desk.chatRead(.start)
+    let target = try #require(desk.destination)
+    desk.attach(try DraftFile(name: "a.txt", bytes: Data("abc".utf8)), at: target)
+    return target
+}
+
+@MainActor @Test func uploadAndRetry() async throws {
+    let server = Backend(), desk = server.desk
+    let target = try await prepared(server)
+    #expect(server.uploads.isEmpty)
+    server.uploadStatus = 503
+    await desk.compose(target)
+    let item = try #require(desk.outgoing)
+    #expect(item.state == .notSent && server.posts.isEmpty)
+    #expect(desk.file(at: target) == nil)
+    server.uploadStatus = 200
+    server.postStatus = 503
+    await desk.retrySubmission(item.id)
+    #expect(desk.outgoing?.state == .unconfirmed)
+    server.postStatus = 200
+    await desk.retrySubmission(item.id)
+    #expect(desk.outgoing == nil)
+    #expect(server.uploads.map(\.httpMethod) == ["GET","POST","GET","POST"])
+    var ids = Set<UUID>()
+    for request in server.uploads {
+        func header(_ name: String) -> String? { request.value(forHTTPHeaderField: name) }
+        #expect(header("Cookie") == server.cookie)
+        guard request.httpMethod == "POST" else { continue }
+        #expect(header("Origin") == "http://127.0.0.1:9898")
+        #expect(header("Content-Type") == "text/plain")
+        #expect(header("Content-Length") == "3")
+        #expect(header("X-Desk-Name") == "YS50eHQ")
+        #expect(header("X-Desk-Nonce") == "fresh")
+        #expect(header("X-Desk-Token") == "tok")
+        ids.insert(try #require(UUID(uuidString: header("X-Desk-Upload-ID") ?? "")))
+        #expect(request.httpBody == Data("abc".utf8))
+    }
+    #expect(ids.count == 1)
+    #expect(server.posts.count == 2)
+    for body in server.posts {
+        #expect(body["text"] as? String == "")
+        #expect(body["request_id"] as? String == item.id.uuidString)
+        #expect(body["attachment_handle"] as? String == String(repeating: "a", count: 64))
+    }
+}
+
+@MainActor @Test func uploadRefusesMismatch() async throws {
+    for key in ["aaaaaaaa", "a.txt", "text/plain", ":3", "ba7816", "auth", "401", "413"] {
+        let server = Backend(), desk = server.desk
+        let target = try await prepared(server)
+        desk.edit("caption", at: target)
+        if key == "auth" { server.uploadAuth = #"{"nonce":"n\r","token":"t"}"# }
+        else if let code = Int(key) { server.uploadStatus = code }
+        else { server.metadata = server.metadata.replacingOccurrences(of: key, with: key == ":3" ? ":4" : "INVALID!") }
+        await desk.compose(target)
+        #expect(server.posts.isEmpty)
+        if key == "auth" { #expect(server.uploads.count == 1) }
+        if key == "401" { #expect(!desk.paired && desk.outgoing == nil) }
+        else if key == "413" { #expect(desk.outgoing?.state == .rejected(413)) }
+        else { #expect(desk.outgoing?.state == .notSent) }
+    }
+}
+
+@MainActor @Test func uploadFIFO() async throws {
+    let server = Backend(), desk = server.desk
+    let target = try await prepared(server)
+    let file = try #require(desk.file(at: target))
+    desk.attach(nil, at: target)
+    desk.edit("first", at: target)
+    server.duringSend = {
+        desk.attach(file, at: target)
+        await desk.compose(target)
+        #expect(server.uploads.isEmpty)
+        desk.edit("third", at: target)
+    }
+    await desk.compose(target)
+    try #require(server.posts.count == 2)
+    #expect(server.posts[0]["attachment_handle"] == nil)
+    #expect(server.posts[1]["attachment_handle"] != nil)
+    #expect(server.posts[1]["thread"] as? String == "slack7")
+    #expect(desk.draft(at: target) == "third")
+    desk.attach(file, at: target)
+    await desk.chatRead(.employee("ash"))
+    let ash = try #require(desk.destination)
+    desk.attach(file, at: target)
+    #expect(desk.file(at: ash) == nil)
+    desk.disconnect()
+    #expect(desk.file(at: target) == nil)
 }

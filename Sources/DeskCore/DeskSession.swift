@@ -53,7 +53,8 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         }
     }
     private var batchTarget: Destination?
-    private var queued = [String]()
+    private var queued = [(text: String, file: DraftFile?)]()
+    private var files = [Destination: DraftFile]()
     public var queuedCount: Int { queued.count }
     private var drafts = [Destination: String]()
     @ObservationIgnored private var pulse = TypingPulse()
@@ -381,6 +382,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         pinBoard = PinBoard()
         pairing = UUID()
         dots = ReplyDots()
+        files.removeAll()
         drafts.removeAll()
         queued.removeAll()
         batchTarget = nil
@@ -413,13 +415,35 @@ extension DeskSession {
     private func holdNext(after sent: ChatSubmission, thread: String?) {
         outgoing = nil
         guard !queued.isEmpty else { return }
-        outgoing = ChatSubmission(employee: sent.employee, thread: thread, text: queued.removeFirst())
+        outgoing = dequeue(employee: sent.employee, thread: thread)
         outgoing?.state = .held
+    }
+
+    private func dequeue(employee: String, thread: String?) -> ChatSubmission {
+        let item = queued.removeFirst()
+        return ChatSubmission(employee: employee, thread: thread, text: item.text, file: item.file)
     }
 
     public func retryChat() async {
         guard let outgoing, outgoing.state == .unconfirmed else { return }
         await retrySubmission(outgoing.id)
+    }
+
+    private func stage(_ file: DraftFile, for submission: ChatSubmission) async throws -> String? {
+        let path = origin + "/api/v1/chat/" + submission.employee + "/attachments"
+        var request = URLRequest(url: URL(string: path)!)
+        request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        for method in ["GET", "POST"] {
+            let (data, response) = try await send(request)
+            guard response.url == request.url else { throw ChatError.invalid }
+            guard response.statusCode == 200 else {
+                chatFailure(response.statusCode, posted: false, retry: false)
+                return nil
+            }
+            if method == "POST" { return try file.verifiedHandle(data) }
+            request = try file.upload(request, auth: data, origin: origin, id: submission.uploadID)
+        }
+        throw ChatError.invalid
     }
 
     private func transmit(_ submission: ChatSubmission, retry: Bool) async {
@@ -429,6 +453,12 @@ extension DeskSession {
         request.setValue(cookie, forHTTPHeaderField: "Cookie")
         var posted = false
         do {
+            var submission = submission
+            if let file = submission.file, submission.handle == nil {
+                guard let handle = try await stage(file, for: submission) else { return }
+                submission.handle = handle
+                outgoing?.handle = handle
+            }
             let (data, response) = try await send(request)
             guard response.url == request.url else { throw ChatError.invalid }
             guard response.statusCode == 200 else {
@@ -456,7 +486,7 @@ extension DeskSession {
         if status == 401 {
             clear()
             message = ChatError.expired.description
-        } else if [400,403,404,409].contains(status) && !retry {
+        } else if [400,403,404,409,413,415,507].contains(status) && !retry {
             outgoing?.state = .rejected(status)
         } else {
             outgoing?.state = posted || retry ? .unconfirmed : .notSent
@@ -505,6 +535,13 @@ extension DeskSession {
 
     public func draft(at target: Destination) -> String { drafts[target] ?? "" }
 
+    public func attach(_ file: DraftFile?, at target: Destination) {
+        guard target == destination else { return }
+        files[target] = file
+    }
+
+    public func file(at target: Destination) -> DraftFile? { files[target] }
+
     public var canCompose: Bool {
         guard paired, editor == nil else { return false }
         if busy {
@@ -515,21 +552,23 @@ extension DeskSession {
     }
 
     public func compose(_ target: Destination) async {
-        let text = draft(at: target)
+        let text = draft(at: target), file = files[target]
         guard target == destination, canCompose, valid(target.employee),
-              ChatSubmission.allowed(text) else { return }
+              ChatSubmission.allowed(text, file: file) else { return }
+        files[target] = nil
         stopTyping()
         drafts[target] = nil
         if busy {
-            queued.append(text)
+            queued.append((text, file))
             return
         }
-        await drain(ChatSubmission(employee: target.employee, thread: nil, text: text))
+        await drain(ChatSubmission(employee: target.employee, thread: nil, text: text, file: file))
     }
 
     public func retrySubmission(_ id: UUID) async {
         guard paired, !busy, editor == nil, let outgoing, outgoing.id == id,
-              outgoing.state == .unconfirmed || outgoing.state == .held else { return }
+              outgoing.state == .unconfirmed || outgoing.state == .held ||
+                (outgoing.state == .notSent && outgoing.file != nil) else { return }
         await drain(outgoing)
     }
 
@@ -551,7 +590,7 @@ extension DeskSession {
             outgoing = nil
             if queued.isEmpty { await readChat(.poll) }
             guard paired, !queued.isEmpty else { return }
-            next = ChatSubmission(employee: first.employee, thread: thread, text: queued.removeFirst())
+            next = dequeue(employee: first.employee, thread: thread)
         }
     }
 }
