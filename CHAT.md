@@ -85,8 +85,11 @@ does not answer a tracked question.
 Show pending immediately. On POST network error, 5xx or malformed success
 show unconfirmed. Retry only by explicit action, same UUID and payload,
 with fresh authorization. A later refusal cannot disprove an earlier write.
-Never replay across pairings. Match accepted messages by returned thread
-and row ID. Human Desk history rows may also include request_id (UUID)
+Never replay across pairings. Clear a validated acceptance immediately.
+Serialize queued sends, using the returned thread for followers of a new
+conversation. Pause on failure; an identical retry accepted by the server
+resumes the queue. Dismiss or history reconciliation leaves the next send
+on hold for manual confirmation. Human Desk history rows may include request_id (UUID)
 for reconciliation when a receipt was lost. Poll the active thread and
 thread index every two seconds in foreground; refresh immediately after
 send. Keep the last view during transient poll outages, not scope failures.
