@@ -124,7 +124,7 @@ private func response(_ request: URLRequest, _ status: Int, _ header: String = c
         return (inbox, response(request, 200))
     }
     session = desk
-    #expect(desk.placeholder == "Connect to your local desk")
+    #expect(desk.placeholder == "Pair once more to see all your employees")
     #expect(!desk.paired && desk.inbox == nil && count == 0)
     await desk.pair("code")
     #expect(desk.placeholder == "Inbox unavailable")

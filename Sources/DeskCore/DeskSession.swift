@@ -32,8 +32,13 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     private var port: UInt16 = 8766
     private var origin: String { "http://127.0.0.1:\(port)" }
 
+    private var didPair = false
+    private var pairingTitle: String {
+        didPair ? "Connect to your local desk" : "Pair once more to see all your employees"
+    }
+
     public var placeholder: String? {
-        guard paired else { return busy ? "Connecting…" : "Connect to your local desk" }
+        guard paired else { return busy ? "Connecting…" : pairingTitle }
         guard let inbox else { return busy ? "Loading inbox…" : "Inbox unavailable" }
         return message == nil && inbox.needs_you.isEmpty && inbox.worth_noticing.isEmpty &&
             inbox.blockers.isEmpty && inbox.you_could.isEmpty ? "You’re all caught up" : nil
@@ -124,6 +129,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             return
         }
         cookie = String(value)
+        didPair = true
     }
 
     public func refresh() async {

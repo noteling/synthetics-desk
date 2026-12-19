@@ -166,7 +166,7 @@ private struct DeskView: View {
                     Label(title, systemImage: desk.paired ? "tray" : "lock")
                 } description: {
                     if !desk.paired && !desk.busy {
-                        Text("Check the port matches your trusted Answer Desk on this Mac. Paste your one-time code from answer-desk pair within five minutes and press Return to open chat.")
+                        Text("Check the port matches your trusted Answer Desk on this Mac. Enter your one-time code within five minutes and press Return. One code connects all your employees.")
                     }
                 }
             } else if let inbox = desk.inbox {
