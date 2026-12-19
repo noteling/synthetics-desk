@@ -11,7 +11,13 @@ import Testing
     var change = false
     var interrupt: (() async -> Void)?
     var paths = [String]()
-    lazy var desk: DeskSession = DeskSession { [unowned self] in try await self.handle($0) }
+    var signals = [URLRequest]()
+    var auth = 200
+    var onAuth: (() -> Void)?
+    lazy var desk: DeskSession = DeskSession { [weak self] in
+        guard let self else { throw CancellationError() }
+        return try await self.handle($0)
+    }
     func handle(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let url = request.url!
         let mismatch = status == -1
@@ -20,6 +26,13 @@ import Testing
                 statusCode: code, httpVersion: nil, headerFields: ["Set-Cookie": self.cookie])!)
         }
         switch url.path {
+        case "/api/v1/chat/employees/fern/typing", "/api/v1/chat/employees/ash/typing":
+            signals.append(request)
+            if request.httpMethod == "GET" {
+                onAuth?()
+                return reply(auth, Data(#"{"nonce":"n\#(signals.count)","token":"t"}"#.utf8))
+            }
+            return reply(204, Data())
         case "/api/v1/chat/fern/send":
             if request.httpMethod == "POST" {
                 posts.append(try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any])
@@ -419,4 +432,88 @@ import Testing
     #expect(desk.chat?.history?.path == "/api/v1/chat/fern/timeline")
     let current = try #require(desk.destination)
     #expect(desk.draft(at: current) == "draft")
+}
+
+@MainActor private func eventually(_ condition: () -> Bool) async -> Bool {
+    let limit = ContinuousClock.now + .milliseconds(500)
+    while !condition() && ContinuousClock.now < limit { await Task.yield() }
+    return condition()
+}
+
+@MainActor @Test func typingWireAndSubmit() async throws {
+    let server = Backend(), desk = server.desk
+    await desk.openChat("sample", port: "9898")
+    let target = try #require(desk.destination)
+    desk.edit("draft", at: target)
+    desk.edit("private", at: target)
+    #expect(await eventually { server.signals.count >= 2 })
+    await desk.compose(target)
+    #expect(await eventually { server.signals.count >= 4 })
+    #expect(server.posts.count == 1)
+    #expect(server.signals.map(\.httpMethod) == ["GET","POST","GET","POST"])
+    for (i, request) in server.signals.enumerated() {
+        let origin = "http://127.0.0.1:9898"
+        #expect(request.url?.absoluteString == origin + "/api/v1/chat/employees/fern/typing")
+        #expect(request.value(forHTTPHeaderField: "Cookie") == server.cookie)
+        if i % 2 == 0 { #expect(request.httpBody == nil); continue }
+        #expect(request.value(forHTTPHeaderField: "Origin") == origin)
+        #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
+        #expect(request.value(forHTTPHeaderField: "X-Desk-Nonce") == "n\(i)")
+        #expect(request.value(forHTTPHeaderField: "X-Desk-Token") == "t")
+        #expect(request.httpBody == Data("{\"typing\":\(i == 1)}".utf8))
+    }
+}
+
+@MainActor @Test func typingSwitch() async throws {
+    let server = Backend(), desk = server.desk
+    await desk.openChat("sample", port: "9898")
+    let old = try #require(desk.destination)
+    desk.edit("a", at: old)
+    #expect(await eventually { server.signals.count >= 2 })
+    await desk.chatRead(.employee("ash"))
+    desk.edit("late", at: old)
+    desk.edit("b", at: try #require(desk.destination))
+    #expect(await eventually { server.signals.count >= 6 })
+    let posts = server.signals.filter { $0.httpMethod == "POST" }
+    #expect(posts.map { $0.url!.deletingLastPathComponent().lastPathComponent } == ["fern","fern","ash"])
+    #expect(posts.map { $0.httpBody } == [true,false,true].map { Data("{\"typing\":\($0)}".utf8) })
+}
+
+@MainActor @Test func typingDisconnectDuringNonce() async throws {
+    let server = Backend(), desk = server.desk
+    await desk.openChat("sample", port: "9898")
+    server.onAuth = { desk.disconnect() }
+    desk.edit("private", at: try #require(desk.destination))
+    #expect(await eventually { !desk.paired })
+    await desk.openChat("other", port: "9898")
+    #expect(server.signals.map(\.httpMethod) == ["GET"])
+}
+
+@MainActor @Test func typingExpiry() async throws {
+    let server = Backend(), desk = server.desk
+    await desk.openChat("sample", port: "9898")
+    server.auth = 401
+    desk.edit("private", at: try #require(desk.destination))
+    #expect(await eventually { !desk.paired })
+    #expect(desk.destination == nil)
+}
+
+@MainActor @Test func typingIdleStop() async throws {
+    let server = Backend(), desk = server.desk
+    await desk.openChat("sample", port: "9898")
+    desk.edit("a", at: try #require(desk.destination))
+    try await Task.sleep(for: .seconds(3))
+    #expect(await eventually { server.signals.count >= 4 })
+    #expect(server.signals.last?.httpBody == Data(#"{"typing":false}"#.utf8))
+}
+
+@MainActor @Test func typingClearDuringNonce() async throws {
+    let server = Backend(), desk = server.desk
+    await desk.openChat("sample", port: "9898")
+    let target = try #require(desk.destination)
+    server.onAuth = { desk.edit("", at: target) }
+    desk.edit("draft", at: target)
+    #expect(await eventually { server.signals.count >= 3 })
+    #expect(server.signals.map(\.httpMethod) == ["GET","GET","POST"])
+    #expect(server.signals.last?.httpBody == Data(#"{"typing":false}"#.utf8))
 }

@@ -129,3 +129,14 @@ Duration starts at running, not queued. Hide indicators on a poll error.
 The composer sends the unchanged Markdown string. Both sides use the
 same display subset: single-level bold, italic, inline and fenced code,
 numbered and bullet lists. No HTML interpreter, link actions or image fetches.
+
+### Owner typing (all-employee batch)
+
+On a composer edit, Desk sends only a boolean, never draft text. Start
+immediately, refresh on edits at most every two seconds, stop on clear,
+submit, selection change or three seconds without edits. Hints are serial,
+best effort and independent of the send queue. Stale starts are discarded.
+Paired GET /api/v1/chat/employees/{id}/typing supplies a fresh nonce and
+token per signal. POST the same path with Origin, Cookie, X-Desk-Nonce,
+X-Desk-Token and application/json `{"typing":true}` or `{"typing":false}`
+for 204. No retry; a 401 ends the pairing. Reply timing is server policy.
