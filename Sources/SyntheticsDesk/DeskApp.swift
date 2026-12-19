@@ -184,9 +184,7 @@ private struct DeskView: View {
         do {
             switch action {
             case .employee(let id): try chat?.selectEmployee(id)
-            case .thread(let id): try chat?.selectThread(id)
             case .moreEmployees: try chat?.moreEmployees()
-            case .moreThreads: try chat?.moreThreads()
             case .moreHistory: try chat?.moreHistory()
             case .poll, .start: return
             }

@@ -16,21 +16,18 @@ message bodies or credentials in logs. Treat names and text as plain data.
 Project **each** row first: authenticated direct human → employee or employee
 → that human alone, across connectors. Omit shared/group, peer, mismatched,
 unverified and ambiguous records. Omit private metadata, paths, secrets and
-references to hidden rows. Only then group, derive titles, count, sort or page.
-A matching thread ID isn't permission. In the fixture, imagine Slack and email
-both supply thread 7: distinct opaque handles even for the same employee.
-A group message on Slack 7 and a peer reply to b must change nothing in any
-response. Preserve explicitly linked direct replies across transports. Give
-each unthreaded root its own handle.
+references to hidden rows. Only then sort and page.
+A matching thread ID isn't permission. Merge the human’s own direct messages
+across connectors into one timeline per employee. A group message with a
+matching provider thread or a peer reply to b must change nothing in any
+response. Preserve explicitly linked direct replies across transports.
 
 ## Responses
 
 - /api/v1/chat/employees: all enabled employees including empty homes (Ash).
   route: configured or unavailable for delivery to this human. A configured
   route is not proof of delivery. No implicit local route.
-- /api/v1/chat/{employee}/threads: latest visible activity first. channel labels
-  the originating connector. Use a safe fallback title for untitled threads.
-- /api/v1/chat/{employee}/threads/{thread}: newest first. direction is human
+- /api/v1/chat/{employee}/timeline: newest first. direction is human
   or employee; channel labels this row's provenance. UTC ISO timestamps.
   parent is a visible same-thread row ID or null. kind: message, question,
   approval or attachment. Show placeholders for media, never raw paths.
@@ -46,7 +43,7 @@ within each collection. IDs and cursors use 1–256 ASCII letters, digits, _
 or -. Treat them as opaque. Append ?older={token} for the next page. Bind
 tokens to scope, collection and snapshot; no cursor loops or repeated rows.
 Tie-break deterministically. If a new message arrives after b, h1 still
-returns a. Reopening starts a fresh snapshot. Never preserve access after
+returns a then c. Reopening starts a fresh snapshot. Never preserve access after
 revocation; reject stale snapshots rather than emitting mixed pages.
 
 Errors: 401 expire session, 403 feature disabled, 404 absent **or** wrong
@@ -73,7 +70,8 @@ does not answer a tracked question.
 
        {"nonce":"example","token":"example","thread":null,"text":"Hello","request_id":"d5467782-925c-4fd0-80c4-b8d1d36a7ba9"}
 
-   thread is null for a new conversation or a visible opaque thread ID.
+   Desk starts each batch with thread null; never infer a destination from
+   the newest visible connector or a provider thread.
    Preserve text exactly: nonblank, 1–8192 UTF-8 bytes, no NUL.
    The UUID belongs to this logical send. Scope idempotency to human,
    employee and UUID: identical thread and text return the original result
@@ -86,12 +84,12 @@ Show pending immediately. On POST network error, 5xx or malformed success
 show unconfirmed. Retry only by explicit action, same UUID and payload,
 with fresh authorization. A later refusal cannot disprove an earlier write.
 Never replay across pairings. Clear a validated acceptance immediately.
-Serialize queued sends, using the returned thread for followers of a new
-conversation. Pause on failure; an identical retry accepted by the server
+Serialize queued sends, using the returned thread for followers in the same
+batch. Pause on failure; an identical retry accepted by the server
 resumes the queue. Dismiss or history reconciliation leaves the next send
 on hold for manual confirmation. Human Desk history rows may include request_id (UUID)
-for reconciliation when a receipt was lost. Poll the active thread and
-thread index every two seconds in foreground; refresh immediately after
+for reconciliation when a receipt was lost. Poll the active employee’s
+timeline every two seconds in foreground; refresh immediately after
 send. Keep the last view during transient poll outages, not scope failures.
 Merge new rows by ID through the previous newest row, preserving older
 pages and their cursor. If four pages cannot bridge a burst, restart from
@@ -102,7 +100,7 @@ the collection. Explicit Refresh starts over.
 
 Poll the paired inbox separately every eight seconds in active Chat, skipping
 exclusive operations and answer review. A unique answerable needs_you target
-(home, ref.id) appears above all threads of its explicitly linked employee.
+(home, ref.id) appears above its explicitly linked employee’s timeline.
 The optional employee_id must match a chat employee ID. Old servers and
 unlinked questions still use Admin: chat rows do not supply a home, and
 display names aren't identifiers. An omitted pin becomes an unavailable
@@ -114,6 +112,6 @@ tracked answer receipt removes the pin and confirms submission. A refused
 POST (409) refreshes the inbox and keeps text to copy; an uncertain result
 allows identical manual retry. For browser-only approvals follow the local
 link (separate browser pairing may be needed). Ordinary messages never
-answer questions. New employee messages observed on active thread refresh
+answer questions. New employee messages observed on active timeline refresh
 get a quiet inline badge until reopening; not a global unread count.
 Alert actions are fixture-only in AnswerTests; no OS notifications.

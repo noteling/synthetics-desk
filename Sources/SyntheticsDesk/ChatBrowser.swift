@@ -75,17 +75,6 @@ struct ChatBrowser: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            Menu(chat.thread?.title ?? "New conversation") {
-                ForEach(chat.threads?.rows ?? []) { thread in
-                    Button("\(thread.title) · \(thread.channel) · \(thread.latest)") {
-                        navigate(.thread(thread.id))
-                    }
-                }
-                if chat.threads?.older != nil {
-                    Button("More threads") { navigate(.moreThreads) }
-                }
-            }.frame(maxWidth: 270)
-            Button("New") { navigate(.thread(nil)) }
         }.padding()
     }
 
@@ -96,7 +85,7 @@ struct ChatBrowser: View {
                     Button("Show older") { navigate(.moreHistory) }
                 }
                 if chat.timeline.isEmpty {
-                    Text(chat.thread == nil ? "New conversation" : "No messages")
+                    Text("No messages yet")
                         .foregroundStyle(.secondary)
                 }
                 ForEach(chat.timeline) { message in
@@ -123,7 +112,7 @@ struct ChatBrowser: View {
             }.padding()
         }
         .defaultScrollAnchor(.bottom)
-        .id([person.id, chat.thread?.id ?? ""])
+        .id(person.id)
     }
 }
 
@@ -145,7 +134,7 @@ struct SubmissionView: View {
     var body: some View {
         HStack {
             VStack(alignment: .leading) {
-                Text("To \(sent.employee) · \(sent.thread ?? "new conversation") · \(status)").font(.caption)
+                Text("To \(sent.employee) · \(status)").font(.caption)
                 Text(sent.text).textSelection(.enabled).lineLimit(3)
             }
             Spacer()

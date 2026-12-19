@@ -4,8 +4,8 @@
 
 Double-click **SyntheticsDesk.app**. Check that **Port** matches your
 trusted Answer Desk (normally 8766). Paste the one-time code in the secure
-field within five minutes and press **Return**. Pick an employee, choose
-**New** or an existing thread, type a message and choose **Send**. Leave
+field within five minutes and press **Return**. Pick an employee,
+type a message and choose **Send**. Leave
 the conversation open in front to see replies.
 
 The app doesn't start a server or issue codes. The owner needs to set up
@@ -115,26 +115,26 @@ Finish or close one question before opening another or refreshing. If a
 receipt is uncertain, **Retry identical answer** resends the original bytes
 only on request. Discarding the retry does not recall a sent answer.
 Quitting or session expiry loses local drafts and retries. For read-only chat,
-choose **Try sample**. Chat opens on Fern’s Planning thread. Choose
-**Show older** for the original message. Open the thread menu and choose
-**More threads**, then reopen it to select Notes. Ash has no threads.
+choose **Try sample**. Chat opens on Fern’s direct messages. Choose
+**Show older** to see email, Slack and Desk together in time order.
+Select Ash for an empty chat.
 Switch to **Admin** for the four lists; Chat retains the loaded conversation.
 The composer is disabled in this read-only view. This uses
 [synthetic direct history](CHAT.md) only.
 
 Paired chat requires an engine with [direct chat](CHAT.md) enabled. If
 unavailable, choose **Admin** to keep using the inbox. Select an employee,
-pick a thread or choose **New**, type up to 8192 UTF-8 bytes, then **Send**.
+type up to 8192 UTF-8 bytes, then **Send**.
 A message is not a tracked answer. Stored means accepted, not read.
 Send again while a message is pending to queue more in order. Accepted
 messages clear automatically. A failure pauses the queue. Dismiss only
 the current message, then choose **Send queued** to resume (check the
-destination first, especially for a new conversation). Disconnecting or
+destination first). Disconnecting or
 session expiry clears unsent messages. For an unconfirmed send, check history
 first; **Retry identical message** uses the original request ID. Dismiss
 does not recall a message, and sending again as new may duplicate it.
-Drafts and retries live only in memory for this pairing. The active thread
-and thread menu refresh every two seconds in foreground; changes can reset
+Drafts and retries live only in memory for this pairing. The active employee’s
+chat refreshes every two seconds in foreground; changes can reset
 pagination. **Refresh** in Chat reloads employees and selects the first.
 
 License: Apache-2.0.

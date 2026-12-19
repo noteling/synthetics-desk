@@ -31,10 +31,6 @@ public struct ChatEmployee: Decodable, Identifiable, Equatable {
     public let route: Route
 }
 
-public struct ChatThread: Decodable, Identifiable, Equatable {
-    public let id, channel, latest, title: String
-}
-
 public struct ChatMessage: Decodable, Identifiable, Equatable {
     public enum Direction: String, Decodable { case human, employee }
     public enum Kind: String, Decodable { case message, question, approval, attachment }
@@ -104,7 +100,7 @@ public struct ChatPage<Row: Identifiable & Decodable> where Row.ID == String {
             }
         }
         older = page.older
-        // An older thread can become active before we reach its old position.
+        // A poll can overlap rows not yet loaded from the original snapshot.
         let visible = Set(rows.map(\.id))
         snapshotIDs.formUnion(page.rows.map(\.id))
         rows += page.rows.filter { !visible.contains($0.id) }
@@ -134,11 +130,7 @@ public struct ChatSample {
         try ChatPage(path: "/api/v1/chat/employees", using: read)
     }
 
-    public func threads(_ employee: String) throws -> ChatPage<ChatThread> {
-        try ChatPage(path: "/api/v1/chat/\(employee)/threads", using: read)
-    }
-
-    public func history(_ employee: String, _ thread: String) throws -> ChatPage<ChatMessage> {
-        try ChatPage(path: "/api/v1/chat/\(employee)/threads/\(thread)", using: read)
+    public func history(_ employee: String) throws -> ChatPage<ChatMessage> {
+        try ChatPage(path: "/api/v1/chat/\(employee)/timeline", using: read)
     }
 }

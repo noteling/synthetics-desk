@@ -6,10 +6,8 @@ public struct Conversations {
     public var section: DeskSection = .chat
     public private(set) var employees: ChatPage<ChatEmployee>
     public private(set) var employee: ChatEmployee?
-    public private(set) var threads: ChatPage<ChatThread>?
-    public private(set) var thread: ChatThread?
     public private(set) var history: ChatPage<ChatMessage>?
-    // Local to the open thread; not a server read receipt.
+    // Local to the open DM; not a server read receipt.
     public private(set) var replyBadges = Set<String>()
     public var timeline: [ChatMessage] { Array((history?.rows ?? []).reversed()) }
 
@@ -35,35 +33,18 @@ public struct Conversations {
     public mutating func selectEmployee(_ id: String) throws {
         guard let next = employees.rows.first(where: { $0.id == id }) else { throw ChatError.invalid }
         employee = next
-        threads = nil
-        thread = nil
+        replyBadges.removeAll()
         history = nil
-        threads = try sample.threads(id)
-        try selectThread(threads?.rows.first?.id)
-    }
-
-    public mutating func selectThread(_ id: String?) throws {
-        guard let id else {
-            thread = nil
-            history = nil
-            return
-        }
-        guard let employee, let next = threads?.rows.first(where: { $0.id == id }) else {
-            throw ChatError.invalid
-        }
-        thread = next
-        history = nil
-        history = try sample.history(employee.id, id)
+        history = try sample.history(id)
     }
 
     public mutating func moreEmployees() throws { let sample = try sample; try employees.more(using: sample.read) }
-    public mutating func moreThreads() throws { let sample = try sample; try threads?.more(using: sample.read) }
     public mutating func moreHistory() throws { let sample = try sample; try history?.more(using: sample.read) }
 }
 
 public enum ChatRead: Equatable {
-    case start, poll, employee(String), thread(String?)
-    case moreEmployees, moreThreads, moreHistory
+    case start, poll, employee(String)
+    case moreEmployees, moreHistory
 }
 
 extension Conversations {
@@ -110,26 +91,9 @@ extension Conversations {
         case .employee(let id):
             guard let person = next.employees.rows.first(where: { $0.id == id }) else { throw ChatError.invalid }
             next.employee = person
-            next.threads = try await first("/api/v1/chat/\(id)/threads", read)
-            return try await load(.thread(next.threads?.rows.first?.id), from: next, using: read)
-        case .thread(let id):
             next.replyBadges.removeAll()
-            next.thread = nil
-            next.history = nil
-            if let id {
-                guard let index = next.threads, let row = index.rows.first(where: { $0.id == id })
-                else { throw ChatError.invalid }
-                next.thread = row
-                next.history = try await first(index.path + "/" + id, read)
-            }
+            next.history = try await first("/api/v1/chat/\(id)/timeline", read)
         case .poll:
-            if let previous = next.threads {
-                let index = try await refreshed(previous, read)
-                next.threads = index
-                if let updated = index.rows.first(where: { $0.id == next.thread?.id }) {
-                    next.thread = updated
-                }
-            }
             if let history = next.history {
                 let page = try await refreshed(history, read)
                 let existing = Set(history.rows.map(\.id))
@@ -142,8 +106,6 @@ extension Conversations {
             }
         case .moreEmployees:
             next.employees = try await more(next.employees, read)
-        case .moreThreads:
-            if let page = next.threads { next.threads = try await more(page, read) }
         case .moreHistory:
             if let page = next.history { next.history = try await more(page, read) }
         case .start: throw ChatError.invalid
