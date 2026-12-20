@@ -51,9 +51,17 @@ public struct ChatMessage: Decodable, Identifiable, Equatable {
     public enum Direction: String, Decodable { case human, employee }
     public enum Kind: String, Decodable { case message, question, approval, attachment }
     public enum Receipt: String, Decodable { case accepted, pending, delivered, failed, unavailable }
-    public let id, time, text, channel: String
+    public let id, time: String
+    public private(set) var text: String
+    public let channel: String
     public let direction: Direction
-    public let kind: Kind
+    public private(set) var kind: Kind
+
+    fileprivate mutating func markRemoved() {
+        kind = .message
+        attachments = nil
+        text = text.isEmpty ? "file removed" : text + "\nfile removed"
+    }
     public let receipt: Receipt
     public let parent: String?
     public let request_id: UUID?
@@ -129,6 +137,13 @@ public struct ChatPage<Row: Identifiable & Decodable> where Row.ID == String {
         let visible = Set(rows.map(\.id))
         snapshotIDs.formUnion(page.rows.map(\.id))
         rows += page.rows.filter { !visible.contains($0.id) }
+    }
+}
+
+extension ChatPage where Row == ChatMessage {
+    mutating func markRemoved(_ row: ChatMessage) {
+        guard let index = rows.firstIndex(of: row) else { return }
+        rows[index].markRemoved()
     }
 }
 

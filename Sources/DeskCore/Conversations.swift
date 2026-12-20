@@ -11,6 +11,10 @@ public struct Conversations {
     public private(set) var replyBadges = Set<String>()
     public var timeline: [ChatMessage] { Array((history?.rows ?? []).reversed()) }
 
+    mutating func markRemoved(_ row: ChatMessage) {
+        history?.markRemoved(row)
+    }
+
     private let source: ChatSample?
     private var sample: ChatSample {
         get throws {

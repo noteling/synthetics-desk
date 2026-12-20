@@ -182,3 +182,12 @@ Missing or invalid media must not hide the message. A send with unknown
 outcome can match the same employee's request_id while paired, including
 an empty caption. Pairing loss discards the queue; check history after
 reconnecting before resending anything. No automatic replay.
+
+On a sent file, choose Remove… and confirm. Removing the file can’t undo
+what a run already read or sent to the model. This does not delete copies
+saved with Save As…. Desk gets a fresh nonce and token from
+GET /api/v1/chat/{employee}/remove and POSTs them with the timeline
+handle (not an upload handle) as JSON to the same path. Only a 200
+"removed" receipt replaces the file locally with “file removed” under
+the caption, retaining the row ID. Desk then refreshes the chat. If
+confirmation fails, reopen the conversation to check before trying again.

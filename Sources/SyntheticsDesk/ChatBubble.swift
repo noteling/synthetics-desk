@@ -83,6 +83,7 @@ private struct MediaView: View {
     let media: Media
     @State private var preview: NSImage?
     @State private var notice: String?
+    @State private var confirmingRemoval = false
     @State private var saving = false
 
     var body: some View {
@@ -95,6 +96,22 @@ private struct MediaView: View {
                 Text(media.name).lineLimit(1).truncationMode(.middle)
                 Text(media.size.formatted(.byteCount(style: .file)))
                 Button("Save As…") { Task { await save() } }.disabled(saving)
+                if row.direction == .human && (row.kind == .message || row.kind == .attachment) {
+                    Button("Remove…") { confirmingRemoval = true }
+                        .disabled(saving || desk.busy)
+                        .alert("Remove this file?", isPresented: $confirmingRemoval) {
+                            Button("Cancel", role: .cancel) {}
+                            Button("Remove file", role: .destructive) {
+                                Task {
+                                    if !(await desk.removeFile(row, at: target)) {
+                                        notice = "Couldn’t confirm removal. Reopen this chat to check."
+                                    }
+                                }
+                            }
+                        } message: {
+                            Text("Removing the file can’t undo what a run already read or sent to the model.")
+                        }
+                }
             }
             if let notice { Text(notice).foregroundStyle(.secondary) }
         }
@@ -118,7 +135,7 @@ private struct MediaView: View {
         }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = file.name
-        guard panel.runModal() == .OK, let url = panel.url, target == desk.destination else { return }
+        guard panel.runModal() == .OK, let url = panel.url, desk.currentFile(row, at: target) else { return }
         do {
             try file.bytes.write(to: url, options: .atomic)
             notice = "Saved"

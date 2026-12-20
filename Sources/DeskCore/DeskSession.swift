@@ -697,10 +697,50 @@ extension DeskSession {
 }
 
 extension DeskSession {
+    public func currentFile(_ row: ChatMessage, at target: Destination) -> Bool {
+        !Task.isCancelled && !sideRequestExpired && target == destination && chatError == nil &&
+            row.media != nil && chat?.history?.rows.contains(row) == true
+    }
+
+    public func removeFile(_ row: ChatMessage, at target: Destination) async -> Bool {
+        guard !busy, editor == nil, row.direction == .human,
+              row.kind == .message || row.kind == .attachment,
+              let media = row.media, valid(target.employee), currentFile(row, at: target) else { return false }
+        busy = true // invalidate older reads before taking ownership of the wire
+        defer { busy = false }
+        var request = URLRequest(url: URL(string: origin + "/api/v1/chat/" + target.employee + "/remove")!)
+        request.setValue(cookie, forHTTPHeaderField: "Cookie")
+
+        func response(_ request: URLRequest) async -> Data? {
+            guard let (data, reply) = try? await send(request), reply.url == request.url else { return nil }
+            if reply.statusCode == 401 { expireAfterSideRequest() }
+            return reply.statusCode == 200 ? data : nil
+        }
+        struct Auth: Decodable { let nonce, token: String }
+        struct Receipt: Decodable { let receipt: String }
+        guard let data = await response(request),
+              let auth = try? JSONDecoder().decode(Auth.self, from: data),
+              !auth.nonce.isEmpty, !auth.token.isEmpty,
+              let body = try? JSONEncoder().encode(["nonce": auth.nonce, "token": auth.token,
+                                                    "handle": media.handle]),
+              currentFile(row, at: target) else { return false }
+        request.httpMethod = "POST"
+        request.httpBody = body
+        request.setValue(origin, forHTTPHeaderField: "Origin")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        guard let result = await response(request),
+              let receipt = try? JSONDecoder().decode(Receipt.self, from: result),
+              receipt.receipt == "removed" else { return false }
+
+        // Poll can fail or stop before this page. Drop even an older preview now.
+        chat?.markRemoved(row)
+        await readChat(.poll)
+        return true
+    }
+
     public func download(_ row: ChatMessage, at target: Destination) async -> DraftFile? {
         func current() -> Bool {
-            !Task.isCancelled && !sideRequestExpired && target == destination && chatError == nil &&
-                chat?.timeline.contains(where: { $0.id == row.id && $0.media == row.media }) == true
+            currentFile(row, at: target)
         }
         guard current(), valid(target.employee), let media = row.media,
               row.kind == .message || row.kind == .attachment else { return nil }
