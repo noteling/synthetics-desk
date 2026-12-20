@@ -109,7 +109,7 @@ private struct MediaView: View {
                                 }
                             }
                         } message: {
-                            Text("Removing the file can’t undo what a run already read or sent to the model.")
+                            Text("Removing this file from chat leaves copies in the employee’s workspace. It can’t undo what the employee already read or sent to the model.")
                         }
                 }
             }

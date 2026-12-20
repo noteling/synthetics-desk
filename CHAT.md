@@ -183,9 +183,10 @@ outcome can match the same employee's request_id while paired, including
 an empty caption. Pairing loss discards the queue; check history after
 reconnecting before resending anything. No automatic replay.
 
-On a sent file, choose Remove… and confirm. Removing the file can’t undo
-what a run already read or sent to the model. This does not delete copies
-saved with Save As…. Desk gets a fresh nonce and token from
+On a sent file, choose Remove… and confirm. Removal affects only the chat copy.
+Copies in the employee’s workspace and files saved with Save As… remain.
+Removal can’t undo what the employee already read or sent to the model.
+Desk gets a fresh nonce and token from
 GET /api/v1/chat/{employee}/remove and POSTs them with the timeline
 handle (not an upload handle) as JSON to the same path. Only a 200
 "removed" receipt replaces the file locally with “file removed” under
