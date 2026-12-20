@@ -8,6 +8,22 @@ public struct DraftFile: Sendable {
     public let bytes: Data
     public let mime: String
 
+    private static let tooLarge = "This file is too large; choose a file of 10 MiB or less."
+    private static let unsupported = "Desk couldn’t read this file; choose a valid PNG, JPEG, PDF, or UTF-8 TXT, Markdown or CSV file."
+    private static let full = "There isn’t enough attachment space in this chat; remove an older file or try a smaller one."
+
+    // Only the upload POST distinguishes two different 413s. Never echo arbitrary server text.
+    static func uploadRefusal(status: Int, body: Data) -> String? {
+        if status == 415 { return unsupported }
+        guard status == 413 else { return nil }
+        struct Failure: Decodable { let message: String }
+        switch try? JSONDecoder().decode(Failure.self, from: body).message {
+        case tooLarge: return tooLarge
+        case full: return full
+        default: return "Try a smaller file or remove an older file to free up attachment space."
+        }
+    }
+
     private struct Refusal: LocalizedError {
         let reason: String
         init(_ reason: String) { self.reason = reason }
@@ -22,7 +38,7 @@ public struct DraftFile: Sendable {
 
     public init(name: String, bytes: Data) throws {
         guard !bytes.isEmpty else { throw Refusal("This file is empty.") }
-        guard bytes.count <= Self.limit else { throw Refusal("Choose a file of 10 MiB or less.") }
+        guard bytes.count <= Self.limit else { throw Refusal(Self.tooLarge) }
         guard Self.safe(name) else {
             throw Refusal("Rename this file with a short, plain filename.")
         }
@@ -45,7 +61,7 @@ public struct DraftFile: Sendable {
             try Self.validateImage(bytes, png: ext == "png")
             mime = ext == "png" ? "image/png" : "image/jpeg"
         default:
-            throw Refusal("Choose PNG, JPEG, TXT, MD, CSV or PDF.")
+            throw Refusal(Self.unsupported)
         }
         self.name = name
         self.bytes = bytes

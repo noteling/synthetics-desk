@@ -191,3 +191,7 @@ handle (not an upload handle) as JSON to the same path. Only a 200
 "removed" receipt replaces the file locally with “file removed” under
 the caption, retaining the row ID. Desk then refreshes the chat. If
 confirmation fails, reopen the conversation to check before trying again.
+
+When an upload is refused, Desk explains the file size, type, or chat
+storage limit without showing arbitrary server text. For an unknown
+413 response it suggests both a smaller file and freeing space.

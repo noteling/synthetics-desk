@@ -487,6 +487,9 @@ extension DeskSession {
             guard response.url == request.url else { throw ChatError.invalid }
             guard response.statusCode == 200 else {
                 chatFailure(response.statusCode, posted: false, retry: false)
+                if method == "POST" {
+                    outgoing?.uploadRefusal = DraftFile.uploadRefusal(status: response.statusCode, body: data)
+                }
                 return nil
             }
             if method == "POST" { return try file.verifiedHandle(data) }

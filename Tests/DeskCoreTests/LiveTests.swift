@@ -762,3 +762,26 @@ import Testing
     server.interrupt = { _ = await desk.removeFile(row, at: target) }
     #expect(await desk.download(row, at: target) == nil)
 }
+
+@MainActor @Test func uploadRefusalCopy() async throws {
+    let size = "This file is too large; choose a file of 10 MiB or less."
+    let cap = "There isn’t enough attachment space in this chat; remove an older file or try a smaller one."
+    let type = "Desk couldn’t read this file; choose a valid PNG, JPEG, PDF, or UTF-8 TXT, Markdown or CSV file."
+    let fallback = "Try a smaller file or remove an older file to free up attachment space."
+    for (code, message, expected) in [
+        (413, size, size), (413, cap, cap), (415, type, type),
+        (413, "private server details", fallback), (413, type, fallback),
+        (415, cap, type), (415, "private server details", type)
+    ] {
+        let server = Backend(), desk = server.desk
+        let target = try await prepared(server)
+        server.uploadStatus = code
+        server.metadata = #"{"error":"error","message":"\#(message)"}"#
+        await desk.compose(target)
+        let sent = try #require(desk.outgoing)
+        #expect(sent.state == .rejected(code))
+        #expect(server.posts.isEmpty)
+        let copy = sent.uploadRefusal
+        #expect(copy == expected)
+    }
+}

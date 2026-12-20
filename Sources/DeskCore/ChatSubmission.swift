@@ -12,6 +12,7 @@ public struct ChatSubmission: Identifiable {
     public let thread: String?
     public let text: String
     public internal(set) var file: DraftFile? = nil
+    public internal(set) var uploadRefusal: String?
     var handle: String?
     public internal(set) var state: State = .pending
 
