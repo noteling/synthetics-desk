@@ -7,24 +7,31 @@ public struct ChatSubmission: Identifiable {
     }
 
     public let id = UUID()
+    let uploadID = UUID()
     public let employee: String
     public let thread: String?
     public let text: String
+    public internal(set) var file: DraftFile? = nil
+    var handle: String?
     public internal(set) var state: State = .pending
 
-    public static func allowed(_ text: String) -> Bool {
+    public static func allowed(_ text: String, file: DraftFile? = nil) -> Bool {
         text.utf8.count <= 8192 && !text.utf8.contains(0) &&
-            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            (file != nil || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     func payload(auth: Data) throws -> Data {
         struct Auth: Decodable { let nonce, token: String }
         let credentials = try JSONDecoder().decode(Auth.self, from: auth)
         guard !credentials.nonce.isEmpty, !credentials.token.isEmpty else { throw ChatError.invalid }
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "nonce": credentials.nonce, "token": credentials.token,
             "thread": (thread as Any?) ?? NSNull(), "text": text, "request_id": id.uuidString
         ]
+        if file != nil {
+            guard let handle else { throw ChatError.invalid }
+            body["attachment_handle"] = handle
+        }
         return try JSONSerialization.data(withJSONObject: body)
     }
 

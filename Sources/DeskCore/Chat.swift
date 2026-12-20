@@ -58,6 +58,9 @@ public struct ChatMessage: Decodable, Identifiable, Equatable {
     public let parent: String?
     public let request_id: UUID?
     public private(set) var display_ack: Bool?
+    private(set) var attachments: MediaList?
+    public var media: Media? { attachments?.item }
+    public var mediaUnavailable: Bool { attachments?.unavailable == true }
     public var requiresDisplay: Bool {
         direction == .employee && kind == .message && display_ack == true
     }
