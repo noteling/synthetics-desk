@@ -581,7 +581,7 @@ extension DeskSession {
     }
 
     public var destination: Destination? {
-        guard let employee = chat?.employee else { return nil }
+        guard panel.route == nil, let employee = chat?.employee else { return nil }
         return Destination(pairing: pairing, employee: employee.id)
     }
 
@@ -955,7 +955,7 @@ extension DeskSession {
             panel.problem = false
         } catch {
             guard groupReadID == id else { return }
-            if (error as? ChatError) == .missing {
+            if let failure = error as? ChatError, failure == .missing || failure == .disabled {
                 // Feature off. Keep the route so the DM composer never takes its place.
                 panel.enabled = false
                 panel.groups = []
@@ -983,7 +983,13 @@ extension DeskSession {
                 groupWrite = nil
             }
         } catch {
-            if groupReadID == id { panel.problem = true }
+            guard groupReadID == id else { return }
+            if let failure = error as? ChatError, failure == .missing || failure == .disabled {
+                panel.groups.removeAll { $0.id == group.id }
+                panel.messages = []
+                panel.loaded = false
+            }
+            panel.problem = true
         }
     }
 }

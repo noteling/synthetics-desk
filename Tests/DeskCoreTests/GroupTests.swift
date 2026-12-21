@@ -6,6 +6,7 @@ import Testing
     var status = 409
     var prior = false
     var off = false
+    var refusal = 0
     var leave = false
     var calls = 0
     var rotate = false
@@ -30,6 +31,7 @@ import Testing
         }
         if url.path == "/api/v1/chat/groups" {
             if off { return reply(404) }
+            if refusal == 403 { return reply(403) }
             return reply(200, """
             {"path":"\(url.path)","older":null,"cursor":null,"rows":[
             {"name":"Crew","id":"g","members":["a","b"],"names":{"a":"Alex"},"latest_id":"r101","request_id":\(prior ? "null" : "\"12345678-1234-1234-1234-123456789012\"")}]}
@@ -37,6 +39,7 @@ import Testing
         }
         #expect(url.path == "/api/v1/chat/groups/g/timeline")
         if leave { desk.showGroup(nil) }
+        if refusal == 404 { return reply(404) }
         let more = url.query != nil
         if more {
             #expect(url.query == "older=next")
@@ -165,4 +168,28 @@ import Testing
     let group = try #require(wire.desk.panel.groups.first)
     #expect(group.name == "Crew")
     #expect(group.requestID == nil)
+}
+
+@MainActor @Test(arguments: [403,404]) func groupAccess(code: Int) async throws {
+    let wire = GroupWire(), d = wire.desk
+    await d.pair("test")
+    d.showGroup(.thread("g"))
+    await d.pollGroups()
+    #expect(d.panel.loaded)
+    wire.refusal = code
+    await d.pollGroups()
+    #expect(d.panel.messages.isEmpty)
+    #expect(!d.panel.loaded)
+    #expect(d.panel.selected == nil)
+    #expect(d.panel.route == .thread("g"))
+    #expect(d.panel.enabled == (code == 404))
+}
+
+@Test func groupLabels() throws {
+    let record = GroupRecord(id: "g", name: "Crew", request_id: nil,
+                             members: ["z","a","b"], names: ["z":"Alex","a":"alex","b":"You"], latest_id: nil)
+    let group = try DeskGroup(record, pairing: UUID())
+    #expect(group.label("z") == "Alex (2)")
+    #expect(group.label("a") == "alex (1)")
+    #expect(group.label("b") != group.label("human"))
 }

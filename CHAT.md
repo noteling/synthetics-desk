@@ -196,3 +196,27 @@ confirmation fails, reopen the conversation to check before trying again.
 When an upload is refused, Desk explains the file size, type, or chat
 storage limit without showing arbitrary server text. For an unknown
 413 response it suggests both a smaller file and freeing space.
+
+## Owner groups (separate, opt-in)
+
+When the paired engine enables groups, choose **New group**, give it a
+nonblank name (up to 80 UTF-8 bytes), select at least two employees and
+choose **Create**, then **Open group**. Membership is fixed. All members
+receive the conversation; chips add explicit mentions, **not** private
+recipients. Typing @ alone has no effect. Only the group transcript is
+routed, but employees retain normal memory and tools. This is not isolation.
+Names are labels, not addresses. Numbers distinguish repeated names within
+a list, not across lists. If uncertain about identity, don't guess.
+
+Groups support text only. Delivery is per employee: queued or slow means
+pending, delivered means stored (not read), unavailable or failed isn't
+delivery. Response turns are separate. The app polls the list and selected
+timeline even without new messages. It replaces full snapshots, restarting
+once on change or cursor loss; the sidebar doesn't count group unread items.
+
+Only one group request at a time. **Retry original** uses the original
+request, including members or mentions, not edits made since. If the
+receipt was lost, Desk checks for that request in the same pairing. Missing
+rows don't prove failure. Dismissing an unconfirmed request or disconnecting
+and sending again can duplicate it. Drafts and retry state are session-only.
+There is no fallback to a DM, and groups don't answer pending questions.

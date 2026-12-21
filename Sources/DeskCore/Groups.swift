@@ -11,6 +11,7 @@ struct GroupRecord: Identifiable, Decodable, Sendable {
 public struct DeskGroup: Identifiable, Sendable {
     let pairing: UUID
     let record: GroupRecord
+    private let display: [String: String]
     public var id: String { record.id }
     public var name: String { record.name }
     public var members: [String] { record.members }
@@ -20,16 +21,34 @@ public struct DeskGroup: Identifiable, Sendable {
         let ids = Set(record.members)
         guard ids.count >= 2, ids.count == record.members.count,
               ids.allSatisfy(valid), !ids.contains("human") else { throw ChatError.invalid }
+        let names = Dictionary(uniqueKeysWithValues: ids.map { id in
+            let name = record.names[id]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return (id, name.isEmpty ? "Member" : name)
+        })
+        display = Self.labels(names)
         self.record = record
         self.pairing = pairing
     }
 
     public func label(_ author: String) -> String {
         if author == "human" { return "You" }
-        guard let name = record.names[author], !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        else { return "Member" }
-        return name
+        return display[author] ?? "Member"
     }
+
+    public static func labels(_ names: [String: String]) -> [String: String] {
+        func key(_ name: String) -> String {
+            name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+        }
+        let buckets = Dictionary(grouping: names.keys.sorted()) { key(names[$0]!) }
+        var result = names
+        for (name, ids) in buckets where ids.count > 1 || name == key("You") {
+            for (index, id) in ids.enumerated() {
+                result[id] = names[id]! + " (\(index + 1))"
+            }
+        }
+        return result
+    }
+
 }
 
 public struct GroupMessage: Identifiable, Decodable, Sendable {

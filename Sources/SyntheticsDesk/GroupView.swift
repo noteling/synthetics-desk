@@ -7,6 +7,10 @@ struct GroupView: View {
     let people: [ChatEmployee]
     let more: Bool
 
+    private var labels: [String: String] {
+        DeskGroup.labels(Dictionary(uniqueKeysWithValues: people.map { ($0.id, $0.name) }))
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Owner only · Only this group’s transcript is routed. Employees keep their normal memory and tools. This isn’t isolation.")
@@ -20,11 +24,19 @@ struct GroupView: View {
             } else if route == .create {
                 Text("New group").font(.title2)
                 Text("Choose at least two employees. Membership can’t be changed.")
+                if !Set(people.map(\.id)).isSuperset(of: desk.panel.draft.people) {
+                    Button("Clear unavailable selections") {
+                        var draft = desk.panel.draft
+                        draft.people.formIntersection(people.map(\.id))
+                        desk.editGroup(draft, at: route, pairing: desk.pairing)
+                    }
+                }
                 composer(nil)
                 ScrollView {
                     VStack(alignment: .leading) {
+                        let labels = self.labels
                         ForEach(people) { person in
-                            Toggle(person.name, isOn: member(person.id))
+                            Toggle(labels[person.id] ?? "Member", isOn: member(person.id))
                         }
                         if more {
                             Button("More employees") { Task { await desk.chatRead(.moreEmployees) } }
@@ -34,7 +46,7 @@ struct GroupView: View {
             } else if let group = desk.panel.selected {
                 Text(group.name).font(.title2)
                 transcript(group)
-                Text("Delivered means stored, not read. Select mentions below; typing @ doesn’t mention anyone.")
+                Text("All members receive messages. Delivered means stored, not read. Select mentions below; typing @ doesn’t mention anyone.")
                     .font(.caption).foregroundStyle(.secondary)
                 ScrollView(.horizontal) {
                     HStack {
@@ -119,6 +131,14 @@ struct GroupView: View {
             } else {
                 VStack(alignment: .leading) {
                     Text(write.content).lineLimit(2)
+                    if !write.employees.isEmpty {
+                        let roster = labels
+                        let names = write.employees.map { id in
+                            desk.panel.selected?.label(id) ?? roster[id] ?? "Member"
+                        }
+                        Text((write.groupID == nil ? "Members: " : "Mentions: ") + names.joined(separator: ", "))
+                            .font(.caption).lineLimit(2)
+                    }
                     switch write.state {
                     case .pending: Text("Sending…")
                     case .notSent: Text("Not sent")
@@ -129,7 +149,7 @@ struct GroupView: View {
                 }
                 if write.state == .notSent || write.state == .unconfirmed {
                     Button("Retry original") { Task { await desk.retryGroup(write.id) } }
-                        .disabled(!desk.panel.enabled)
+                        .disabled(!desk.panel.enabled || (write.groupID != nil && !desk.panel.loaded))
                 }
                 if case .accepted(let id) = write.state, write.groupID == nil,
                    desk.panel.groups.contains(where: { $0.id == id }) {
