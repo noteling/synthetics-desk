@@ -53,3 +53,29 @@ public struct GroupMessage: Identifiable, Decodable, Sendable {
         Set(delivery.map(\.employee)) == members && delivery.count == members.count
     }
 }
+
+public struct GroupWrite: Identifiable, Sendable {
+    public enum State: Equatable, Sendable {
+        case pending, notSent, rejected, unconfirmed, accepted(String)
+    }
+    public let id = UUID()
+    public let groupID: String?
+    public let content: String
+    public let employees: [String]
+    public internal(set) var state: State = .pending
+
+    var endpoint: String {
+        "/api/v1/chat/groups/" + (groupID.map { $0 + "/send" } ?? "create")
+    }
+
+    func payload(_ data: Data) throws -> Data {
+        struct Auth: Decodable { let nonce, token: String }
+        let auth = try JSONDecoder().decode(Auth.self, from: data)
+        guard !auth.nonce.isEmpty, !auth.token.isEmpty else { throw ChatError.invalid }
+        let creating = groupID == nil
+        return try JSONSerialization.data(withJSONObject: [
+            "request_id": id.uuidString, "nonce": auth.nonce, "token": auth.token,
+            creating ? "name" : "text": content, creating ? "members" : "mentions": employees
+        ] as [String: Any])
+    }
+}

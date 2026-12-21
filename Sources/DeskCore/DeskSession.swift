@@ -62,7 +62,8 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     @ObservationIgnored private var signal: Task<Void, Never>?
     private var burst = UUID()
     private var sideRequestExpired = false
-    private var pairing = UUID()
+    public private(set) var pairing = UUID()
+    public private(set) var groupWrite: GroupWrite?
     private var dots = ReplyDots()
     public var unread: Set<String> { dots.unread }
 
@@ -429,6 +430,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         pinReadID = nil
         pinsUnavailable = false
         pinBoard = PinBoard()
+        groupWrite = nil
         pairing = UUID()
         dots = ReplyDots()
         files.removeAll()
@@ -768,7 +770,9 @@ extension DeskSession {
     public func readGroups() async throws -> [DeskGroup] {
         let scope = pairing
         let rows: [GroupRecord] = try await groupSnapshot("/api/v1/chat/groups", scope)
-        return try rows.map { try DeskGroup($0, pairing: scope) }
+        let groups = try rows.map { try DeskGroup($0, pairing: scope) }
+        reconcile(groups: groups)
+        return groups
     }
 
     public func readTimeline(_ group: DeskGroup) async throws -> [GroupMessage] {
@@ -776,6 +780,7 @@ extension DeskSession {
         let members = Set(group.members)
         guard rows.allSatisfy({ $0.matches(members) }),
               zip(rows, rows.dropFirst()).allSatisfy({ $0.seq > $1.seq }) else { throw ChatError.invalid }
+        reconcile(group: group, rows: rows)
         return rows
     }
 
@@ -808,5 +813,86 @@ extension DeskSession {
             } catch ChatError.restart where attempt == 0 { continue }
         }
         throw ChatError.restart
+    }
+}
+
+extension DeskSession {
+    public func createGroup(_ name: String, members: [String], pairing scope: UUID) async {
+        guard scope == pairing, name.utf8.count <= 80, ChatSubmission.allowed(name),
+              members.count >= 2, Set(members).count == members.count,
+              members.allSatisfy(valid), !members.contains("human") else { return }
+        await submitGroup(GroupWrite(groupID: nil, content: name, employees: members))
+    }
+
+    public func sendGroup(_ group: DeskGroup, text: String, mentions: [String]) async {
+        guard group.pairing == pairing, ChatSubmission.allowed(text),
+              Set(mentions).count == mentions.count, Set(group.members).isSuperset(of: mentions) else { return }
+        await submitGroup(GroupWrite(groupID: group.id, content: text, employees: mentions))
+    }
+
+    public func retryGroup(_ id: UUID) async {
+        guard let write = groupWrite, write.id == id,
+              write.state == .notSent || write.state == .unconfirmed else { return }
+        await submitGroup(write)
+    }
+
+    public func dismissGroupWrite(_ id: UUID) {
+        guard groupWrite?.id == id, groupWrite?.state != .pending else { return }
+        groupWrite = nil
+    }
+
+    func reconcile(groups: [DeskGroup]) {
+        guard let write = groupWrite, write.state == .unconfirmed, write.groupID == nil,
+              let match = groups.first(where: { $0.pairing == pairing && $0.requestID == write.id }) else { return }
+        groupWrite?.state = .accepted(match.id)
+    }
+
+    func reconcile(group: DeskGroup, rows: [GroupMessage]) {
+        guard let write = groupWrite, write.state == .unconfirmed,
+              group.pairing == pairing, group.id == write.groupID,
+              let match = rows.first(where: { $0.author == "human" && $0.request_id == write.id }) else { return }
+        groupWrite?.state = .accepted(match.id)
+    }
+
+    // A fresh refusal can't disprove an earlier POST with a lost receipt.
+    private func submitGroup(_ write: GroupWrite) async {
+        guard paired, !sideRequestExpired, groupWrite == nil || groupWrite?.id == write.id else { return }
+        groupWrite = write
+        groupWrite?.state = .pending
+        let scope = pairing
+        var request = URLRequest(url: URL(string: origin + write.endpoint)!)
+        request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        var posted = false
+        var outcome: GroupWrite.State = .unconfirmed
+        defer {
+            if scope == pairing, groupWrite?.id == write.id { groupWrite?.state = outcome }
+        }
+        do {
+            func response() async throws -> Data {
+                try Task.checkCancellation()
+                let (data, result) = try await send(request)
+                guard scope == pairing, !sideRequestExpired, result.url == request.url else { throw ChatError.invalid }
+                if result.statusCode == 401 { expireAfterSideRequest() }
+                guard result.statusCode == 200 else {
+                    if [400,403,404,409,413].contains(result.statusCode), write.state != .unconfirmed {
+                        outcome = .rejected
+                    }
+                    throw ChatError(status: result.statusCode)
+                }
+                return data
+            }
+            let auth = try await response()
+            request.httpBody = try write.payload(auth)
+            request.httpMethod = "POST"
+            request.setValue(origin, forHTTPHeaderField: "Origin")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            posted = true
+            struct Receipt: Decodable { let id, receipt: String }
+            let body = try await response()
+            let receipt = try JSONDecoder().decode(Receipt.self, from: body)
+            if receipt.receipt == "accepted", valid(receipt.id) { outcome = .accepted(receipt.id) }
+        } catch {
+            if !posted, write.state != .unconfirmed, outcome != .rejected { outcome = .notSent }
+        }
     }
 }
