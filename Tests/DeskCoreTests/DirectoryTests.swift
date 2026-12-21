@@ -32,3 +32,21 @@ private func directory(_ query: String, more: Bool = false) throws -> EmployeeDi
     #expect(matches.rows[1].person.typing(at: .now) != nil)
     #expect(matches.jump == nil)
 }
+
+@Test func localDMOrder() throws {
+    let people = try directory("").rows.map(\.person)
+    let initial = DMOrder(people, saved: Data())
+    let moved = initial.moving(IndexSet(integer: 2), to: 0)
+    let restored = DMOrder(people, saved: moved)
+    #expect(restored.people.map(\.id) == ["three", "one", "two"])
+    let partial = DMOrder(Array(people.prefix(2)), saved: moved)
+    let changed = partial.moving(IndexSet(integer: 0), to: 2)
+    #expect(DMOrder(people, saved: changed).people.map(\.id) == ["three", "two", "one"])
+}
+
+@Test func newDMsAppendInArrivalOrder() throws {
+    let people = try directory("").rows.map(\.person)
+    let first = DMOrder([people[2]], saved: Data("invalid".utf8))
+    let next = DMOrder([people[1], people[2]], saved: first.data)
+    #expect(DMOrder(people, saved: next.data).people.map(\.id) == ["three", "two", "one"])
+}
