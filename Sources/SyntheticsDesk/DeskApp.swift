@@ -165,7 +165,10 @@ private struct DeskView: View {
                 ContentUnavailableView {
                     Label(title, systemImage: desk.paired ? "tray" : "lock")
                 } description: {
-                    if !desk.paired && !desk.busy {
+                    if desk.paired, let inbox = desk.inbox {
+                        Text(inbox.freshness())
+                        Text("Team summary unavailable")
+                    } else if !desk.paired && !desk.busy {
                         Text("Check the port matches your trusted Answer Desk on this Mac. Enter your one-time code within five minutes and press Return. One code connects all your employees.")
                     }
                 }
@@ -203,8 +206,29 @@ private struct InboxView: View {
 
     var body: some View {
         List {
+            if sample == nil {
+                Section("Team") {
+                    if let rows = inbox.teamRows, !rows.isEmpty {
+                        ForEach(rows) { row in
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(row.name).font(.headline)
+                                Text(row.status)
+                                Text(row.usage()).foregroundStyle(.secondary)
+                                    .help("Estimated subscription usage, not a bill.")
+                                Text("Needs you: \(row.questions.count)").fontWeight(.medium)
+                                ForEach(row.questions) { item in
+                                    Divider()
+                                    LiveRow(item: item, desk: desk, suggestion: false)
+                                }
+                            }.padding(.vertical, 5)
+                        }
+                    } else {
+                        Text("Team summary unavailable").foregroundStyle(.secondary)
+                    }
+                }
+            }
             Section("Needs you") {
-                ForEach(inbox.needs_you) { item in
+                ForEach(inbox.remainingNeeds) { item in
                     Entry(item: item) {
                         if let sample, item.ref.id == sample.question.question_id {
                             Text(sample.question.body)
@@ -250,6 +274,14 @@ private struct InboxView: View {
             }
         }
         .listStyle(.inset)
+        .safeAreaInset(edge: .top) {
+            if sample == nil {
+                Text(inbox.freshness()).font(.callout).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal).padding(.vertical, 6)
+                    .background(.bar)
+            }
+        }
     }
 }
 

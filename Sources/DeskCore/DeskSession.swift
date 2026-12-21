@@ -40,7 +40,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     public var placeholder: String? {
         guard paired else { return busy ? "Connecting…" : pairingTitle }
         guard let inbox else { return busy ? "Loading inbox…" : "Inbox unavailable" }
-        return message == nil && inbox.needs_you.isEmpty && inbox.worth_noticing.isEmpty &&
+        return message == nil && inbox.teamRows == nil && inbox.needs_you.isEmpty && inbox.worth_noticing.isEmpty &&
             inbox.blockers.isEmpty && inbox.you_could.isEmpty ? "You’re all caught up" : nil
     }
     public private(set) var outgoing: ChatSubmission?

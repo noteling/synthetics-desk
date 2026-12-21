@@ -155,3 +155,13 @@ private func response(_ request: URLRequest, _ status: Int, _ header: String = c
         #expect(desk.message == "Start Answer Desk on this Mac or correct port " + port + ", then pair again.")
     }
 }
+
+@MainActor @Test func teamWithoutInboxItems() async {
+    let body = Data(#"{"team":[{"employee_id":"a","employee":"Alex","state":"working"}],"needs_you":[],"worth_noticing":[],"blockers":[],"you_could":[]}"#.utf8)
+    let desk = DeskSession { request in
+        if request.httpMethod == "POST" { return (Data(), response(request, 303)) }
+        return (body, response(request, 200))
+    }
+    await desk.pair("code")
+    #expect(desk.placeholder == nil)
+}
