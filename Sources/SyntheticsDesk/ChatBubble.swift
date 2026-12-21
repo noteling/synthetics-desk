@@ -37,7 +37,8 @@ struct ChatBubble: View {
                     VStack(alignment: .leading) {
                         if !message.text.isEmpty { MessageBody(text: message.text) }
                         if let media = message.media, let desk, let target = desk.destination {
-                            MediaView(desk: desk, target: target, row: message, media: media)
+                            MediaView(desk: desk, target: target, row: message, media: media,
+                                      viewportHeight: viewportHeight)
                                 .id(media).id(target)
                         } else if message.mediaUnavailable || message.kind == .attachment {
                             Text("Media unavailable")
@@ -81,15 +82,30 @@ private struct MediaView: View {
     let target: DeskSession.Destination
     let row: ChatMessage
     let media: Media
+    let viewportHeight: CGFloat
+
+    // Leave room for bubble chrome, transcript padding and the previous
+    // message. Reserve the same space before and after the async download:
+    // growing a row under a bottom anchor scrolls the history away.
+    private var thumbnailHeight: CGFloat { min(220, max(36, viewportHeight - 174)) }
+    private var isImage: Bool { ["image/png", "image/jpeg"].contains(media.mime) }
+
     @State private var preview: NSImage?
     @State private var notice: String?
     @State private var saving = false
 
     var body: some View {
         VStack(alignment: .leading) {
-            if let preview {
-                Image(nsImage: preview).resizable().scaledToFit()
-                    .frame(maxWidth: 320, maxHeight: 220)
+            if isImage {
+                ZStack {
+                    if let preview {
+                        Image(nsImage: preview).resizable().scaledToFit()
+                    } else {
+                        Image(systemName: "photo").foregroundStyle(.secondary)
+                    }
+                }
+                .frame(maxWidth: 320)
+                .frame(height: thumbnailHeight)
             }
             HStack {
                 Text(media.name).lineLimit(1).truncationMode(.middle)
@@ -100,7 +116,7 @@ private struct MediaView: View {
         }
         .font(.callout)
         .task {
-            guard ["image/png", "image/jpeg"].contains(media.mime) else { return }
+            guard isImage else { return }
             let file = await desk.download(row, at: target)
             guard !Task.isCancelled else { return }
             preview = file.flatMap { NSImage(data: $0.bytes) }
