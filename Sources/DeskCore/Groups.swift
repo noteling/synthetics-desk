@@ -2,7 +2,7 @@ import Foundation
 
 struct GroupRecord: Identifiable, Decodable, Sendable {
     let id, name: String
-    let request_id: UUID
+    let request_id: UUID?
     let members: [String]
     let names: [String: String]
     let latest_id: String?
@@ -14,7 +14,7 @@ public struct DeskGroup: Identifiable, Sendable {
     public var id: String { record.id }
     public var name: String { record.name }
     public var members: [String] { record.members }
-    public var requestID: UUID { record.request_id }
+    public var requestID: UUID? { record.request_id }
 
     init(_ record: GroupRecord, pairing: UUID) throws {
         let ids = Set(record.members)

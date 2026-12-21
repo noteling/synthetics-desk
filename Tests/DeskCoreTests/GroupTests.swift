@@ -4,6 +4,7 @@ import Testing
 
 @MainActor private final class GroupWire {
     var status = 409
+    var prior = false
     var off = false
     var leave = false
     var calls = 0
@@ -31,7 +32,7 @@ import Testing
             if off { return reply(404) }
             return reply(200, """
             {"path":"\(url.path)","older":null,"cursor":null,"rows":[
-            {"name":"Crew","id":"g","members":["a","b"],"names":{"a":"Alex"},"latest_id":"r101","request_id":"12345678-1234-1234-1234-123456789012"}]}
+            {"name":"Crew","id":"g","members":["a","b"],"names":{"a":"Alex"},"latest_id":"r101","request_id":\(prior ? "null" : "\"12345678-1234-1234-1234-123456789012\"")}]}
             """)
         }
         #expect(url.path == "/api/v1/chat/groups/g/timeline")
@@ -154,4 +155,14 @@ import Testing
     await d.pollGroups()
     #expect(!d.panel.problem)
     #expect(d.panel.route == nil)
+}
+
+@MainActor @Test func priorPairingGroup() async throws {
+    let wire = GroupWire()
+    wire.prior = true
+    await wire.desk.pair("test")
+    await wire.desk.pollGroups()
+    let group = try #require(wire.desk.panel.groups.first)
+    #expect(group.name == "Crew")
+    #expect(group.requestID == nil)
 }
