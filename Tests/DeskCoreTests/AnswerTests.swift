@@ -574,3 +574,35 @@ func readOnlyAdmin(_ incomplete: Bool, _ suggestion: Bool) async throws {
     await desk.open(row)
     #expect(server.calls.isEmpty && desk.editor == nil)
 }
+
+@MainActor @Test(arguments: ["readonly", "denied", "invalid", "changed", "duplicate", "outage"])
+func approvalSnapshot(_ change: String) async throws {
+    let server = try cardFixture([("south","ash")])
+    let desk = await server.connect()
+    let original = server.snapshot
+    let row = try #require(desk.inbox?.needs_you.first)
+    server.status = 409
+    server.body = Data(#"{"error":"approval_required"}"#.utf8)
+    await desk.open(row)
+    await desk.pollPins()
+    #expect(desk.approvalURL != nil && desk.message == Reply.approvalRequired.description)
+
+    switch change {
+    case "readonly": try markReadOnly(server, incomplete: false)
+    case "denied": server.inboxStatus = 403
+    case "invalid": server.snapshot = Data()
+    case "changed": server.snapshot = try cardFixture([("south","oak")]).snapshot
+    case "duplicate":
+        let data = try cardFixture([("south","ash"), ("south","ash")]).snapshot
+        server.snapshot = Data(String(decoding: data, as: UTF8.self)
+            .replacingOccurrences(of: "row-1", with: "row-0").utf8)
+    default: server.inboxStatus = 503
+    }
+    await desk.pollPins()
+    #expect(desk.approvalURL == nil && desk.message == nil)
+    server.snapshot = original
+    server.inboxStatus = 200
+    await desk.pollPins()
+    #expect(desk.approvalURL == nil && desk.message == nil)
+    #expect(server.calls.count == 1)
+}

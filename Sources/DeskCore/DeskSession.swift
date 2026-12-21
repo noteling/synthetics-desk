@@ -131,7 +131,9 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     public private(set) var inbox: Inbox? {
         didSet { pinBoard.update(inbox) }
     }
-    public private(set) var message: String?
+    public private(set) var message: String? {
+        didSet { if message != Reply.approvalRequired.description { approvalItem = nil } }
+    }
 
     typealias Send = @MainActor (URLRequest) async throws -> (Data, HTTPURLResponse)
     private let send: Send
@@ -228,10 +230,14 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             inbox = nil
             inbox = try JSONDecoder().decode(Inbox.self, from: data).validated()
             pinsUnavailable = false
-            if poll == nil { message = nil }
+            // Only an unchanged, uniquely writable row keeps the browser handoff.
+            if poll == nil || approvalItem.map({ inbox?.containsUniqueTarget($0) != true }) == true {
+                message = nil
+            }
         } catch {
             guard poll == pinReadID else { return }
             pinsUnavailable = true
+            if approvalItem != nil { message = nil }
             if poll != nil { return }
             message = "Check that Answer Desk is running on port \(port), then choose Refresh."
         }
@@ -248,7 +254,11 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     public private(set) var editor: Editor?
     public private(set) var result: Reply?
 
-    public private(set) var approvalURL: URL?
+    private var approvalItem: Item?
+    public var approvalURL: URL? {
+        guard let item = approvalItem else { return nil }
+        return URL(string: origin + "/q/\(item.home)/\(item.ref.id)")
+    }
     public struct Recovery {
         public let home, answer: String
     }
@@ -272,7 +282,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         defer { busy = false }
         var request = URLRequest(url: url)
         request.setValue(cookie, forHTTPHeaderField: "Cookie")
-        approvalURL = nil
+        approvalItem = nil
         message = nil
         defer {
             if editor == nil && message == nil { message = "Couldn’t open this question. Try Refresh." }
@@ -287,7 +297,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             }
             if failure == .pairAgain { clear() }
             if failure == .approvalRequired {
-                approvalURL = URL(string: origin + "/q/\(item.home)/\(item.ref.id)")
+                approvalItem = item
             }
             message = failure.description
             return
@@ -426,7 +436,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         pulse = TypingPulse()
         sideRequestExpired = false
         recovery = nil
-        approvalURL = nil
+        approvalItem = nil
         pinReadID = nil
         pinsUnavailable = false
         pinBoard = PinBoard()
