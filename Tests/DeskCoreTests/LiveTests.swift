@@ -608,7 +608,12 @@ import Testing
     let target = try #require(desk.destination)
     server.onAuth = { desk.edit("", at: target) }
     desk.edit("draft", at: target)
-    #expect(await eventually { server.signals.count >= 3 })
+    // Stop queues behind the first nonce request. Allow the three-second
+    // signal deadline plus scheduling slack, but finish as soon as POST arrives.
+    let limit = ContinuousClock.now + .seconds(4)
+    while server.signals.count < 3 && ContinuousClock.now < limit {
+        try await Task.sleep(for: .milliseconds(10))
+    }
     #expect(server.signals.map(\.httpMethod) == ["GET","GET","POST"])
     #expect(server.signals.last?.httpBody == Data(#"{"typing":false}"#.utf8))
 }
