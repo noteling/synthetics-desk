@@ -41,7 +41,7 @@ private func snapshot(_ team: String) throws -> Inbox {
         """)
         return try #require(inbox.teamRows?.first).usage(in: eastern)
     }
-    #expect(try label(0, 0) == "Today (since 7 PM) · 3 runs · usage ≈ $0.00")
+    #expect(try label(0, 0) == "Since Sun, Dec 20, 7:00 PM · 3 runs · usage ≈ $0.00")
     #expect(try label(3, 0).hasSuffix("usage unknown"))
     #expect(try label(1, 2.25).hasSuffix("usage ≈ $2.25 · 1 unknown"))
     #expect(try label(4, 0) == "Runs and usage unavailable")
@@ -59,4 +59,17 @@ private func snapshot(_ team: String) throws -> Inbox {
     [{"employee_id":"a","employee":"Alex","state":"waiting","next_check":"2099-01-01T09:01:02.123456Z"}]
     """#)
     #expect(inbox.teamRows?.first?.status(in: eastern) == "Waiting · Next check Jan 1, 4:01 AM")
+}
+
+@Test func adminFreshness() throws {
+    func label(_ raw: String) throws -> String {
+        let data = Data("""
+        {"as_of":"\(raw)","needs_you":[],"worth_noticing":[],"blockers":[],"you_could":[]}
+        """.utf8)
+        let inbox = try JSONDecoder().decode(Inbox.self, from: data).validated()
+        return inbox.freshness(in: eastern)
+    }
+    #expect(try label("2026-07-01T13:58:00.123456Z") == "Updated Jul 1, 9:58 AM")
+    #expect(try label("bad") == "Update time unavailable")
+    #expect(try snapshot("null").freshness(in: eastern) == "Update time unavailable")
 }

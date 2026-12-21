@@ -165,7 +165,8 @@ private struct DeskView: View {
                 ContentUnavailableView {
                     Label(title, systemImage: desk.paired ? "tray" : "lock")
                 } description: {
-                    if desk.paired, desk.inbox != nil {
+                    if desk.paired, let inbox = desk.inbox {
+                        Text(inbox.freshness())
                         Text("Team summary unavailable")
                     } else if !desk.paired && !desk.busy {
                         Text("Check the port matches your trusted Answer Desk on this Mac. Enter your one-time code within five minutes and press Return. One code connects all your employees.")
@@ -273,6 +274,14 @@ private struct InboxView: View {
             }
         }
         .listStyle(.inset)
+        .safeAreaInset(edge: .top) {
+            if sample == nil {
+                Text(inbox.freshness()).font(.callout).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal).padding(.vertical, 6)
+                    .background(.bar)
+            }
+        }
     }
 }
 
