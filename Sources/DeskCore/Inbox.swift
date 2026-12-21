@@ -10,6 +10,20 @@ public struct Inbox: Decodable {
     private enum CodingKeys: String, CodingKey { case team, questions_incomplete, as_of, needs_you, worth_noticing, blockers, you_could }
     private let questions_incomplete: Bool?
     public var questionsIncomplete: Bool { questions_incomplete == true }
+    public func shelfWarning(for employee: String) -> String? {
+        let incomplete = "Questions may be incomplete"
+        guard let row = teamRows?.first(where: { $0.id == employee }),
+              let state = row.member.questions_state else {
+            // Legacy snapshots do not report per-employee coverage.
+            return questions_incomplete == nil ? nil : incomplete
+        }
+        switch state {
+        case "ok": return nil
+        case "refused", "error", "not_shared": return row.needsLabel(readFailed: false)
+        default: return incomplete
+        }
+    }
+
     let team: TeamSnapshot?
     public let snapshotID = UUID()
 
