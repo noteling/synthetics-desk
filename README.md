@@ -88,7 +88,11 @@ there receives your pairing code. Enter a fresh one-time code from
 including tracked questions. In Admin, if it says **Inbox unavailable**, check the server
 and choose **Refresh** without pairing again. To change the port after
 pairing, disconnect first and use a fresh code. Choose **Refresh** to update it; on a temporary outage
-the last successful snapshot stays visible. A rejected read (4xx) or
+the last successful snapshot stays visible with a warning instead of current counts.
+Admin shows a **Needs you** count only when the server confirms a successful
+read and the count matches the listed questions. Suggestions don’t count.
+Older servers can still list questions without confirming the count.
+If some reads fail, the other available questions stay visible. A rejected read (4xx) or
 malformed snapshot clears the inbox. **Disconnect** or quitting
 forgets the session locally; use the engine’s `answer-desk logout-all` to
 revoke sessions server-side. Pair again after expiry. The app trusts this

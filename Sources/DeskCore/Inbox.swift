@@ -7,7 +7,9 @@ public struct Inbox: Decodable {
     }
 
     // Identity is local to one decoded snapshot, even when as_of is absent.
-    private enum CodingKeys: String, CodingKey { case team, as_of, needs_you, worth_noticing, blockers, you_could }
+    private enum CodingKeys: String, CodingKey { case team, questions_incomplete, as_of, needs_you, worth_noticing, blockers, you_could }
+    private let questions_incomplete: Bool?
+    public var questionsIncomplete: Bool { questions_incomplete == true }
     let team: TeamSnapshot?
     public let snapshotID = UUID()
 
