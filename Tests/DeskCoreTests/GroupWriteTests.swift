@@ -19,6 +19,9 @@ import Foundation
         if url.path == "/pair" { return reply(303) }
         if url.path == "/api/v1/inbox" { return reply(200, #"{"needs_you":[],"worth_noticing":[],"blockers":[],"you_could":[]}"#) }
         #expect(request.value(forHTTPHeaderField: "Cookie") == cookie)
+        if url.path == "/api/v1/chat/groups" {
+            return reply(200, #"{"path":"/api/v1/chat/groups","rows":[{"id":"crew","name":"Crew","members":["a","b"],"names":{},"request_id":"12345678-1234-1234-1234-123456789012"}]}"#)
+        }
         paths.append(url.path)
         if rotate == request.httpMethod {
             desk.disconnect()
@@ -137,4 +140,49 @@ import Foundation
     await w.desk.sendGroup(group, text: "three", mentions: [])
     #expect(!w.desk.paired)
     #expect(w.desk.groupWrite == nil)
+}
+
+@MainActor @Test func draftSubmit() async throws {
+    let w = WriteWire()
+    let d = w.desk
+    await d.pair("test")
+    let scope = d.pairing
+    let draft = GroupDraft(text: "Crew", people: ["b","a"])
+    d.showGroup(.create)
+    d.editGroup(draft, at: .create, pairing: scope)
+    await d.submitDraft(draft, at: .create, pairing: scope)
+    await d.pollGroups()
+    await d.submitDraft(draft, at: .create, pairing: UUID())
+    await d.submitDraft(GroupDraft(text: "Other", people: draft.people), at: .create, pairing: scope)
+    d.showGroup(.thread("crew"))
+    d.editGroup(draft, at: .thread("crew"), pairing: scope)
+    await d.submitDraft(draft, at: .create, pairing: scope)
+    await d.submitDraft(draft, at: .thread("crew"), pairing: UUID())
+    #expect(w.bodies.isEmpty)
+    w.code = 500
+    await d.submitDraft(draft, at: .thread("crew"), pairing: scope)
+    #expect(w.bodies.first?["mentions"] as? [String] == ["a","b"])
+    #expect(d.panel.draft == draft)
+    let pending = try #require(d.groupWrite)
+    w.code = 200
+    d.showGroup(.create)
+    await d.retryGroup(pending.id)
+    #expect(d.panel.draft == draft)
+    d.dismissGroupWrite(pending.id)
+    d.showGroup(.thread("crew"))
+    #expect(d.panel.draft == GroupDraft())
+    d.showGroup(.create)
+    w.code = 500
+    await d.submitDraft(draft, at: .create, pairing: scope)
+    #expect(w.bodies.last?["members"] as? [String] == ["a","b"])
+    let create = try #require(d.groupWrite)
+    let changed = GroupDraft(text: "Next", people: draft.people)
+    d.editGroup(changed, at: .create, pairing: scope)
+    d.reconcile(groups: [try w.crew(request: create.id)])
+    #expect(d.panel.draft == changed)
+    d.dismissGroupWrite(create.id)
+    await d.submitDraft(changed, at: .create, pairing: scope)
+    let last = try #require(d.groupWrite)
+    d.reconcile(groups: [try w.crew(request: last.id)])
+    #expect(d.panel.draft == GroupDraft())
 }

@@ -65,7 +65,15 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     public private(set) var pairing = UUID()
     public private(set) var panel = GroupPanel()
     private var groupReadID: UUID?
-    public private(set) var groupWrite: GroupWrite?
+    public private(set) var groupWrite: GroupWrite? {
+        didSet {
+            // Covers immediate receipts, retries and later snapshot reconciliation alike.
+            guard let write = groupWrite, case .accepted = write.state else { return }
+            let route = write.groupID.map(GroupRoute.thread) ?? .create
+            let submitted = GroupDraft(text: write.content, people: Set(write.employees))
+            if panel.drafts[route] == submitted { panel.drafts[route] = nil }
+        }
+    }
     private var dots = ReplyDots()
     public var unread: Set<String> { dots.unread }
 
@@ -393,6 +401,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             }
             guard readID == id else { return }
             if updated.employee?.id != destination?.employee { stopTyping() }
+            if case .employee = action { showGroup(nil) }
             chat = updated
             dots.refresh(updated.employees.rows)
             if let outgoing, let employee = updated.employee,
@@ -821,6 +830,18 @@ extension DeskSession {
 }
 
 extension DeskSession {
+    public func submitDraft(_ draft: GroupDraft, at route: GroupRoute, pairing scope: UUID) async {
+        guard scope == pairing, panel.enabled, panel.route == route, draft == panel.draft else { return }
+        let ids = draft.people.sorted()
+        switch route {
+        case .create:
+            await createGroup(draft.text, members: ids, pairing: scope)
+        case .thread:
+            guard let group = panel.selected else { return }
+            await sendGroup(group, text: draft.text, mentions: ids)
+        }
+    }
+
     public func createGroup(_ name: String, members: [String], pairing scope: UUID) async {
         guard scope == pairing, name.utf8.count <= 80, ChatSubmission.allowed(name),
               members.count >= 2, Set(members).count == members.count,
@@ -905,7 +926,11 @@ extension DeskSession {
     public func showGroup(_ route: GroupRoute?) {
         guard route != panel.route else { return }
         groupReadID = nil
-        if route != nil { stopTyping() }
+        if route != nil {
+            // A newer group selection supersedes any in-flight DM navigation.
+            readID = nil
+            stopTyping()
+        }
         panel.route = route
         panel.messages = []
         panel.loaded = false

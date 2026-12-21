@@ -785,3 +785,19 @@ import Testing
         #expect(copy == expected)
     }
 }
+
+@MainActor @Test func groupNavigation() async {
+    let server = Backend(), desk = server.desk
+    await desk.pair("test", port: "9898")
+    await desk.chatRead(.start)
+    desk.showGroup(.create)
+    await desk.chatRead(.poll)
+    #expect(desk.panel.route == .create)
+    server.interrupt = { desk.showGroup(.thread("g")) }
+    await desk.chatRead(.employee("ash"))
+    #expect(desk.panel.route == .thread("g"))
+    #expect(desk.chat?.employee?.id == "fern")
+    await desk.chatRead(.employee("ash"))
+    #expect(desk.chat?.employee?.id == "ash")
+    #expect(desk.panel.route == nil)
+}
