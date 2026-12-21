@@ -7,6 +7,9 @@ import Testing
     var media: String?
     var download = "abc"
     var mime = "text/plain"
+    var caption = ""
+    var removals = [URLRequest]()
+    var removalReceipt = #"{"receipt":"removed"}"#
     var downloads = [URLRequest]()
     var uploads = [URLRequest]()
     var uploadStatus = 200
@@ -47,6 +50,10 @@ import Testing
                 return reply(auth, Data(#"{"nonce":"n\#(signals.count)","token":"t"}"#.utf8))
             }
             return reply(204, Data())
+        case "/api/v1/chat/fern/remove":
+            removals.append(request)
+            if request.httpMethod == "GET" { return reply(auth, Data(uploadAuth.utf8)) }
+            return reply(postStatus, Data(removalReceipt.utf8))
         case "/api/v1/chat/fern/attachments":
             uploads.append(request)
             if request.httpMethod == "GET" { return reply(200, Data(uploadAuth.utf8)) }
@@ -72,7 +79,7 @@ import Testing
                 var rows = payload["rows"] as! [[String: Any]]
                 if rows.isEmpty { return reply(200, page) }
                 rows[0]["attachments"] = try JSONSerialization.jsonObject(with: Data(media.utf8))
-                rows[0]["text"] = ""
+                rows[0]["text"] = caption
                 rows[0]["kind"] = "message"
                 payload["rows"] = rows
                 return reply(200, try JSONSerialization.data(withJSONObject: payload))
@@ -681,5 +688,100 @@ import Testing
         let target = try #require(desk.destination)
         #expect(await desk.download(row, at: target) == nil)
         #expect(server.downloads.isEmpty)
+    }
+}
+
+@MainActor private func removalFixture(_ caption: String = "") async throws
+    -> (Backend, DeskSession, DeskSession.Destination, ChatMessage) {
+    let server = Backend(), desk = server.desk
+    await desk.pair("test", port: "9898")
+    await desk.chatRead(.start)
+    server.caption = caption
+    server.media = "[\(server.metadata)]"
+    await desk.chatRead(.moreHistory)
+    server.media = nil
+    let row = try #require(desk.chat?.timeline.first { $0.id == "a" })
+    return (server, desk, try #require(desk.destination), row)
+}
+
+@MainActor @Test func removeOlderFile() async throws {
+    for caption in ["", "Look here"] {
+        let (server, desk, target, row) = try await removalFixture(caption)
+        server.paths.removeAll()
+        if caption.isEmpty { server.status = 503 }
+        #expect(await desk.removeFile(row, at: target))
+        #expect(server.removals.map(\.httpMethod) == ["GET", "POST"])
+        let post = try #require(server.removals.last)
+        #expect(post.value(forHTTPHeaderField: "Cookie") == server.cookie)
+        #expect(post.value(forHTTPHeaderField: "Origin") == "http://127.0.0.1:9898")
+        #expect(post.value(forHTTPHeaderField: "Content-Type") == "application/json")
+        let body = try JSONDecoder().decode([String:String].self, from: try #require(post.httpBody))
+        #expect(body == ["nonce":"fresh", "token":"tok", "handle":String(repeating: "a", count: 64)])
+        #expect(server.paths.first == "/api/v1/chat/fern/timeline")
+        let updated = try #require(desk.chat?.timeline.first { $0.id == row.id })
+        #expect(updated.media == nil && updated.kind == .message)
+        #expect(updated.text == (caption.isEmpty ? "file removed" : "Look here\nfile removed"))
+        #expect(await desk.download(row, at: target) == nil)
+        #expect(!(await desk.removeFile(row, at: target)))
+        #expect(server.removals.count == 2)
+    }
+}
+
+@MainActor @Test func removeWrongTarget() async throws {
+    let (server, desk, old, row) = try await removalFixture()
+    desk.disconnect()
+    server.media = "[\(server.metadata)]"
+    await desk.pair("test", port: "9898")
+    await desk.chatRead(.start)
+    await desk.chatRead(.moreHistory)
+    let current = try #require(desk.destination)
+    let incoming = try #require(desk.chat?.timeline.last)
+    #expect(!(await desk.removeFile(incoming, at: current)))
+    #expect(!(await desk.removeFile(row, at: old)))
+    #expect(server.removals.isEmpty)
+}
+
+@MainActor @Test func removeNeedsReceipt() async throws {
+    for failure in ["auth", "expired", "receipt", "status"] {
+        let (server, desk, target, row) = try await removalFixture()
+        switch failure {
+        case "auth": server.uploadAuth = #"{"nonce":"","token":"t"}"#
+        case "expired": server.postStatus = 401
+        case "receipt": server.removalReceipt = #"{"receipt":"accepted"}"#
+        default: server.postStatus = 403
+        }
+        #expect(!(await desk.removeFile(row, at: target)))
+        #expect(server.removals.count == (failure == "auth" ? 1 : 2))
+        #expect(desk.paired == (failure != "expired"))
+        if desk.paired { #expect(desk.chat?.timeline.contains(row) == true) }
+    }
+}
+
+@MainActor @Test func removeDuringDownload() async throws {
+    let (server, desk, target, row) = try await removalFixture()
+    server.interrupt = { _ = await desk.removeFile(row, at: target) }
+    #expect(await desk.download(row, at: target) == nil)
+}
+
+@MainActor @Test func uploadRefusalCopy() async throws {
+    let size = "This file is too large; choose a file of 10 MiB or less."
+    let cap = "There isn’t enough attachment space in this chat; remove an older file or try a smaller one."
+    let type = "Desk couldn’t read this file; choose a valid PNG, JPEG, PDF, or UTF-8 TXT, Markdown or CSV file."
+    let fallback = "Try a smaller file or remove an older file to free up attachment space."
+    for (code, message, expected) in [
+        (413, size, size), (413, cap, cap), (415, type, type),
+        (413, "private server details", fallback), (413, type, fallback),
+        (415, cap, type), (415, "private server details", type)
+    ] {
+        let server = Backend(), desk = server.desk
+        let target = try await prepared(server)
+        server.uploadStatus = code
+        server.metadata = #"{"error":"error","message":"\#(message)"}"#
+        await desk.compose(target)
+        let sent = try #require(desk.outgoing)
+        #expect(sent.state == .rejected(code))
+        #expect(server.posts.isEmpty)
+        let copy = sent.uploadRefusal
+        #expect(copy == expected)
     }
 }

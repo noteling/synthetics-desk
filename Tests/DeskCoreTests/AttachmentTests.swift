@@ -101,3 +101,10 @@ private func picture(_ width: Int, _ height: Int, _ type: String = "public.png")
         }
     }
 }
+
+@Test func localRefusalCopy() {
+    #expect(check("x.txt", Data(repeating: 65, count: 10485761)) ==
+        "This file is too large; choose a file of 10 MiB or less.")
+    #expect(check("x.zip") ==
+        "Desk couldn’t read this file; choose a valid PNG, JPEG, PDF, or UTF-8 TXT, Markdown or CSV file.")
+}

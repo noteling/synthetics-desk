@@ -122,7 +122,7 @@ struct SubmissionView: View {
         case .pending: "Sending…"
         case .notSent: "Not sent. Copy your text before dismissing."
         case .rejected(507): "Storage full · attachment not sent"
-        case .rejected: "Request rejected. Copy your text before dismissing."
+        case .rejected: sent.uploadRefusal ?? "Request rejected. Copy your text before dismissing."
         case .accepted: "Stored · waiting for history"
         case .unconfirmed: "Send unconfirmed · dismissing loses retry, not the message"
         }
