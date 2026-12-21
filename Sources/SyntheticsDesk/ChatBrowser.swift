@@ -160,6 +160,8 @@ private struct QuestionShelf: View {
         let pins = desk.pins(for: employee)
         if desk.pinsUnavailable {
             Text("Inbox unavailable · Questions may be out of date").font(.caption)
+        } else if let warning = desk.inbox?.shelfWarning(for: employee) {
+            Label(warning, systemImage: "exclamationmark.triangle").font(.caption)
         }
         if !pins.isEmpty || desk.editor != nil {
             ScrollView {
