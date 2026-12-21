@@ -179,9 +179,13 @@ private struct QuestionShelf: View {
                                         }
                                     }
                                     Spacer()
-                                    Button("Review question") { Task { await desk.openPin(item) } }
-                                        .buttonStyle(.borderedProminent)
-                                        .disabled(desk.busy || desk.recovery != nil)
+                                    if item.canAnswer {
+                                        Button("Review question") { Task { await desk.openPin(item) } }
+                                            .buttonStyle(.borderedProminent)
+                                            .disabled(desk.busy || desk.recovery != nil)
+                                    } else {
+                                        Text("Read-only").font(.caption)
+                                    }
                                 } else {
                                     Text("Question unavailable · Status unknown")
                                 }

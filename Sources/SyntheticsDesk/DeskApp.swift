@@ -379,7 +379,9 @@ private struct LiveRow: View {
                 .disabled(desk.busy)
         } else {
             Text(item.title)
-            if item.canAnswer {
+            if item.readOnly {
+                Text("Read-only").font(.caption)
+            } else if item.canAnswer {
                 Button("Review question") { Task { await desk.open(item) } }
                     .buttonStyle(.bordered)
                     .disabled(desk.busy || desk.editor != nil || desk.recovery != nil)

@@ -501,6 +501,15 @@ import Testing
     await desk.pollPins()
     #expect(server.calls.isEmpty)
     desk.close()
+    try markReadOnly(server, incomplete: false)
+    await desk.pollPins()
+    let pin = try #require(desk.pins(for: "ash").first?.item)
+    #expect(pin.title == row.title && !pin.canAnswer)
+    await alert.review(desk)
+    #expect(server.calls.isEmpty && desk.editor == nil)
+    desk.close()
+    server.snapshot = snapshot
+    await desk.pollPins()
     await alert.review(desk)
     #expect(server.calls.count == 1 && desk.editor != nil)
     await desk.chatRead(.employee("fern"))
@@ -541,4 +550,27 @@ import Testing
     await desk.pollPins()
     #expect(old.loads == 1)
     #expect(desk.inbox?.needs_you.first?.home == "south")
+}
+
+@MainActor private func markReadOnly(_ server: Server, incomplete: Bool) throws {
+    var feed = try #require(JSONSerialization.jsonObject(with: server.snapshot) as? [String: Any])
+    feed["questions_incomplete"] = incomplete
+    server.snapshot = try JSONSerialization.data(withJSONObject: feed)
+}
+
+@MainActor @Test(arguments: [false, true], [false, true])
+func readOnlyAdmin(_ incomplete: Bool, _ suggestion: Bool) async throws {
+    let server = try cardFixture([("south","ash")], suggestion: suggestion)
+    let desk = await server.connect()
+    let legacy = try #require(suggestion ? desk.inbox?.you_could.first : desk.inbox?.needs_you.first)
+    #expect(legacy.canAnswer)
+    try markReadOnly(server, incomplete: incomplete)
+    await desk.refresh()
+    let row = try #require(suggestion ? desk.inbox?.you_could.first : desk.inbox?.needs_you.first)
+    #expect(!row.canAnswer)
+    await desk.open(legacy)
+    #expect(server.calls.isEmpty)
+    desk.close()
+    await desk.open(row)
+    #expect(server.calls.isEmpty && desk.editor == nil)
 }
