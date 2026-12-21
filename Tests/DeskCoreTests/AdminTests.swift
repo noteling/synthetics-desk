@@ -1,0 +1,62 @@
+import Foundation
+import Testing
+@testable import DeskCore
+
+private let eastern = TimeZone(identifier: "America/New_York")!
+private func snapshot(_ team: String) throws -> Inbox {
+    let body = """
+    {"needs_you":[
+      {"employee_id":"b","employee":"Alex","home":"h","title":"Ship?","id":"one","ref":{"kind":"question","id":"q"}},
+      {"employee":"Alex","home":"h2","title":"When?","id":"two","ref":{"kind":"question","id":"r"}}
+    ],"worth_noticing":[],"blockers":[],"you_could":[],"team":\(team)}
+    """
+    return try JSONDecoder().decode(Inbox.self, from: Data(body.utf8)).validated()
+}
+
+@Test func adminAssignment() throws {
+    let inbox = try snapshot(#"""
+    [{"employee_id":"a","employee":"Alex","state":"new","reason":"work-secret"},
+     {"employee_id":"b","employee":"Alex","state":"blocked","reason":"Waiting on you"}]
+    """#)
+    let rows = try #require(inbox.teamRows)
+    #expect(rows.map(\.status) == ["Unknown", "Blocked · Waiting on you"])
+    #expect(rows.map { $0.questions.map(\.title) } == [[], ["Ship?"]])
+    #expect(inbox.remainingNeeds.map(\.title) == ["When?"])
+    #expect(rows.first?.usage(in: eastern) == "Runs and usage unavailable")
+}
+
+@Test func adminFallback() throws {
+    for team in ["null", "[{}]", #"[{"employee_id":"b","employee":"Alex","state":"waiting"},{"employee_id":"b","employee":"Alex","state":"working"}]"#] {
+        let inbox = try snapshot(team)
+        #expect(inbox.teamRows == nil)
+        #expect(inbox.remainingNeeds == inbox.needs_you)
+    }
+}
+
+@Test func adminTelemetry() throws {
+    func label(_ unknown: Int, _ amount: Double) throws -> String {
+        let inbox = try snapshot("""
+        [{"employee_id":"a","employee":"Alex","state":"working",
+          "today":{"runs":3,"unknown_cost_runs":\(unknown),"cost_usd":\(amount),"window_start":"2026-12-21T00:00:00Z"}}]
+        """)
+        return try #require(inbox.teamRows?.first).usage(in: eastern)
+    }
+    #expect(try label(0, 0) == "Today (since 7 PM) · 3 runs · usage ≈ $0.00")
+    #expect(try label(3, 0).hasSuffix("usage unknown"))
+    #expect(try label(1, 2.25).hasSuffix("usage ≈ $2.25 · 1 unknown"))
+    #expect(try label(4, 0) == "Runs and usage unavailable")
+}
+
+@Test func adminWake() throws {
+    let inbox = try snapshot(#"""
+    [{"employee_id":"a","employee":"Alex","state":"waiting","reason":"Next check 09:00 UTC","next_check":"2026-07-01T09:00:00Z"}]
+    """#)
+    #expect(inbox.teamRows?.first?.status(in: eastern) == "Waiting · Next check Jul 1, 5 AM")
+}
+
+@Test func adminFractionalWake() throws {
+    let inbox = try snapshot(#"""
+    [{"employee_id":"a","employee":"Alex","state":"waiting","next_check":"2099-01-01T09:01:02.123456Z"}]
+    """#)
+    #expect(inbox.teamRows?.first?.status(in: eastern) == "Waiting · Next check Jan 1, 4:01 AM")
+}

@@ -1,0 +1,89 @@
+import Foundation
+
+// A bad optional summary must not disable the inbox or chat question pins.
+struct TeamSnapshot: Decodable {
+    let members: [Member]?
+
+    init(from decoder: Decoder) throws {
+        var seen = Set<String>()
+        guard let rows = try? [Member](from: decoder),
+              rows.allSatisfy({ !$0.employee_id.isEmpty && seen.insert($0.employee_id).inserted })
+        else { members = nil; return }
+        members = rows
+    }
+
+    struct Member: Decodable {
+        let employee_id, employee, state: String
+        let reason, next_check: String?
+        let today: Today?
+    }
+
+    struct Today: Decodable {
+        let runs, unknown_cost_runs: Int
+        let cost_usd: Double
+        let window_start: String
+    }
+}
+
+extension Inbox {
+    public var teamRows: [TeamRow]? {
+        let groups = Dictionary(grouping: needs_you, by: \.employee_id)
+        return team?.members?.map { TeamRow(member: $0, questions: groups[$0.employee_id] ?? []) }
+    }
+
+    public var remainingNeeds: [Item] {
+        let ids = Set(team?.members?.map(\.employee_id) ?? [])
+        return needs_you.filter { !ids.contains($0.employee_id ?? "") }
+    }
+}
+
+public struct TeamRow: Identifiable {
+    let member: TeamSnapshot.Member
+    public let questions: [Item]
+    public var id: String { member.employee_id }
+    public var name: String { member.employee }
+    public var status: String { status(in: .current) }
+
+    private func local(_ raw: String, in zone: TimeZone, dated: Bool) -> String? {
+        let parser = ISO8601DateFormatter()
+        if raw.contains(".") { parser.formatOptions.insert(.withFractionalSeconds) }
+        guard let date = parser.date(from: raw) else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = zone
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let time = calendar.component(.minute, from: date) == 0
+            ? "h a" : "h:mm a"
+        formatter.dateFormat = (dated ? "MMM d, " : "") + time
+        return formatter.string(from: date)
+    }
+
+    func status(in zone: TimeZone) -> String {
+        switch member.state {
+        case "working": return "Working"
+        case "blocked":
+            if let reason = member.reason, ["Waiting on you", "Worker down", "Paused", "Daily limit reached"].contains(reason) {
+                return "Blocked · \(reason)"
+            }
+            return "Blocked"
+        case "waiting":
+            if let wake = member.next_check, let label = local(wake, in: zone, dated: true) {
+                return "Waiting · Next check \(label)"
+            }
+            return "Waiting"
+        default: return "Unknown"
+        }
+    }
+
+    public func usage(in zone: TimeZone = .current) -> String {
+        guard let day = member.today, day.runs >= 0, (0...day.runs).contains(day.unknown_cost_runs),
+              day.cost_usd >= 0, let start = local(day.window_start, in: zone, dated: false)
+        else { return "Runs and usage unavailable" }
+        let prefix = "Today (since \(start)) · \(day.runs) \(day.runs == 1 ? "run" : "runs") · usage "
+        let unknown = day.unknown_cost_runs
+        if unknown > 0 && (unknown == day.runs || day.cost_usd == 0) { return prefix + "unknown" }
+        let amount = String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), day.cost_usd)
+        return prefix + "≈ $\(amount)" + (unknown > 0 ? " · \(unknown) unknown" : "")
+    }
+}
