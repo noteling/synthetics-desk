@@ -756,7 +756,7 @@ extension DeskSession {
         guard response.statusCode == 200, response.mimeType == media.mime,
               bytes.count == media.size, current() else { return nil }
         let verified = await Task.detached { () -> DraftFile? in
-            guard let file = try? DraftFile(name: media.name, bytes: bytes),
+            guard let file = try? DraftFile(name: media.name, bytes: bytes, opaque: media.mime == DraftFile.generic),
                   media.matches(file) else { return nil }
             return file
         }.value

@@ -9,7 +9,7 @@ public struct DraftFile: Sendable {
     public let mime: String
 
     private static let tooLarge = "This file is too large; choose a file of 10 MiB or less."
-    private static let unsupported = "Desk couldn’t read this file; choose a valid PNG, JPEG, PDF, or UTF-8 TXT, Markdown or CSV file."
+    private static let unsupported = "The server didn’t accept this file type."
     private static let full = "There isn’t enough attachment space in this chat; remove an older file or try a smaller one."
 
     // Only the upload POST distinguishes two different 413s. Never echo arbitrary server text.
@@ -31,40 +31,53 @@ public struct DraftFile: Sendable {
     }
 
     static func safe(_ name: String) -> Bool {
-        !name.isEmpty && name != "." && name != ".." && name.utf8.count <= 160 &&
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !["", ".", ".."].contains(trimmed) && name.utf8.count <= 160 &&
+              !name.contains(":") && !name.contains("\u{2028}") && !name.contains("\u{2029}") &&
               !name.contains("/") && !name.contains("\\") &&
               name.rangeOfCharacter(from: .controlCharacters) == nil
     }
 
+    static let generic = "application/octet-stream"
+
     public init(name: String, bytes: Data) throws {
+        try self.init(name: name, bytes: bytes, opaque: false)
+    }
+
+    init(name: String, bytes: Data, opaque: Bool) throws {
         guard !bytes.isEmpty else { throw Refusal("This file is empty.") }
         guard bytes.count <= Self.limit else { throw Refusal(Self.tooLarge) }
         guard Self.safe(name) else {
             throw Refusal("Rename this file with a short, plain filename.")
         }
+        self.name = name
+        self.bytes = bytes
+        // A generic download stays opaque even if it looks like a known type.
+        mime = opaque ? Self.generic : Self.classify(name, bytes)
+    }
+
+    private static func classify(_ name: String, _ bytes: Data) -> String {
         let ext = (name as NSString).pathExtension.lowercased()
         switch ext {
         case "txt", "md", "csv":
             guard let text = String(data: bytes, encoding: .utf8),
                   text.rangeOfCharacter(from: Self.unsafeText) == nil else {
-                throw Refusal("Use UTF-8 text without control characters.")
+                return generic
             }
-            mime = ext == "txt" ? "text/plain" : ext == "md" ? "text/markdown" : "text/csv"
+            return ext == "txt" ? "text/plain" : ext == "md" ? "text/markdown" : "text/csv"
         case "pdf":
             // Opaque download only. Check envelope, not document structure.
             let end = bytes.reversed().drop(while: { [9,10,12,13,32].contains($0) })
             guard bytes.starts(with: "%PDF-".utf8), end.starts(with: "FOE%%".utf8) else {
-                throw Refusal("Choose a complete PDF file.")
+                return generic
             }
-            mime = "application/pdf"
+            return "application/pdf"
         case "png", "jpg", "jpeg":
-            try Self.validateImage(bytes, png: ext == "png")
-            mime = ext == "png" ? "image/png" : "image/jpeg"
+            guard validImage(bytes, png: ext == "png") else { return generic }
+            return ext == "png" ? "image/png" : "image/jpeg"
         default:
-            throw Refusal(Self.unsupported)
+            return generic
         }
-        self.name = name
-        self.bytes = bytes
     }
 
     private static let unsafeText: CharacterSet = {
@@ -74,22 +87,22 @@ public struct DraftFile: Sendable {
         return set
     }()
 
-    private static func validateImage(_ bytes: Data, png: Bool) throws {
-        let invalid = Refusal("Choose a valid image matching its filename.")
+    private static func validImage(_ bytes: Data, png: Bool) -> Bool {
         let signature: [UInt8] = png ? [137,80,78,71,13,10,26,10] : [255,216,255]
         guard bytes.starts(with: signature),
               let source = CGImageSourceCreateWithData(bytes as CFData, nil),
               CGImageSourceGetType(source) as String? == (png ? "public.png" : "public.jpeg"),
               let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let w = info[kCGImagePropertyPixelWidth] as? Int,
-              let h = info[kCGImagePropertyPixelHeight] as? Int else { throw invalid }
+              let h = info[kCGImagePropertyPixelHeight] as? Int else { return false }
         guard w > 0, h > 0, w < 10000, h < 10000,
               w + h <= 10000, max(w,h) <= 20 * min(w,h) else {
-            throw Refusal("Reduce image dimensions: width + height up to 10,000 pixels, ratio up to 20:1.")
+            return false
         }
         let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
         guard CGImageSourceCreateImageAtIndex(source, 0, options) != nil,
-              CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete else { throw invalid }
+              CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete else { return false }
+        return true
     }
 }
 
@@ -118,6 +131,29 @@ extension DraftFile {
         defer { try? manager.removeItem(at: dir) }
         let url = dir.appendingPathComponent("Screenshot.png")
         guard try write(url) else { return nil }
-        return try DraftFile(local: url)
+        let file = try DraftFile(local: url)
+        guard file.mime == "image/png" else { throw Refusal("Couldn’t verify the screenshot.") }
+        return file
+    }
+}
+
+extension DraftFile {
+    /// Save As must not inherit an existing destination's execute bits.
+    /// Write a private sibling and replace the directory entry, not a link target.
+    public func save(to url: URL) throws {
+        guard url.isFileURL else { throw CocoaError(.fileWriteUnsupportedScheme) }
+        let temp = url.deletingLastPathComponent().appendingPathComponent(".desk-XXXXXX")
+        var path = Array(temp.path.utf8CString)
+        let fd = mkstemp(&path)
+        guard fd >= 0 else { throw CocoaError(.fileWriteUnknown) }
+        do {
+            let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            try file.write(contentsOf: bytes)
+            try file.close()
+            guard rename(path, url.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
+        } catch {
+            unlink(path)
+            throw error
+        }
     }
 }

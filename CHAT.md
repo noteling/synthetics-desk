@@ -160,8 +160,14 @@ cancel to keep the current draft. The private capture directory is removed
 after capture, cancellation or validation failure. Check the preview before
 sending. One attachment per message; another replaces it. An invalid selection
 clears the attachment with an explanation. Add an optional caption in the
-normal message field. PNG/JPEG, UTF-8 TXT/MD/CSV and PDF (download only)
-are accepted, up to 10 MiB each. No upload on selection.
+normal message field. Choose a nonempty regular file of any type up to
+10 MiB with a short, plain filename. No upload on selection.
+
+Desk checks PNG/JPEG, UTF-8 TXT/MD/CSV and PDF before declaring those
+types. Other files, including files that fail these local format checks,
+use application/octet-stream. They show a name and size, never an inline
+preview. Generic files require a server supporting that MIME. A server
+refusal is final for that send; Desk never retries under a different type.
 
 Send queues an in-memory snapshot. GET /api/v1/chat/{employee}/attachments
 for nonce and token, then POST raw bytes with X-Desk-Nonce, X-Desk-Token,
@@ -177,7 +183,9 @@ the upload response, but a separate read handle). Desk fetches committed
 bytes from GET /api/v1/chat/{employee}/attachments/{handle} with the
 current session. Only PNG/JPEG previews load automatically. Save As…
 fetches again, checks current row and pairing, size, MIME, SHA-256 and
-local file validation before asking for a destination. Nothing auto-opens.
+local file validation before asking for a destination. Generic downloads
+stay opaque regardless of name or contents. Saving replaces the destination
+with a private, non-executable file. Nothing auto-opens.
 Missing or invalid media must not hide the message. A send with unknown
 outcome can match the same employee's request_id while paired, including
 an empty caption. Pairing loss discards the queue; check history after
