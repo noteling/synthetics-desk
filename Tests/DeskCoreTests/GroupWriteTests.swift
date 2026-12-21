@@ -22,6 +22,13 @@ import Foundation
         if url.path == "/api/v1/chat/groups" {
             return reply(200, #"{"path":"/api/v1/chat/groups","rows":[{"id":"crew","name":"Crew","members":["a","b"],"names":{},"request_id":"12345678-1234-1234-1234-123456789012"}]}"#)
         }
+        if url.path.hasSuffix("/timeline") {
+            let key = bodies.last?["request_id"] as? String ?? ""
+            return reply(200, """
+            {"path":"\(url.path)","rows":[{"id":"result","seq":1,"author":"human","time":"now","text":"test","mentions":[],
+            "request_id":"\(key.lowercased())","delivery":[{"employee":"a","state":"queued"},{"employee":"b","state":"queued"}]}]}
+            """)
+        }
         paths.append(url.path)
         if rotate == request.httpMethod {
             desk.disconnect()
@@ -185,4 +192,18 @@ import Foundation
     let last = try #require(d.groupWrite)
     d.reconcile(groups: [try w.crew(request: last.id)])
     #expect(d.panel.draft == GroupDraft())
+}
+
+@MainActor @Test(arguments: [200,500]) func unlockNextMessage(code: Int) async throws {
+    let w = WriteWire()
+    w.code = code
+    let d = w.desk
+    await d.pair("test")
+    await d.sendGroup(try w.crew(), text: "test", mentions: [])
+    await d.pollGroups()
+    #expect(d.groupWrite != nil)
+    d.showGroup(.thread("crew"))
+    await d.pollGroups()
+    #expect(d.panel.messages.first?.text == "test")
+    #expect(d.groupWrite == nil)
 }

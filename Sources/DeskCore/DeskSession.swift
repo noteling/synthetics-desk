@@ -977,6 +977,11 @@ extension DeskSession {
             guard groupReadID == id else { return }
             panel.messages = rows
             panel.loaded = true
+            if let write = groupWrite, write.groupID == group.id,
+               case .accepted(let id) = write.state,
+               rows.contains(where: { $0.id == id && $0.author == "human" && $0.request_id == write.id }) {
+                groupWrite = nil
+            }
         } catch {
             if groupReadID == id { panel.problem = true }
         }
