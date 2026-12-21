@@ -149,6 +149,12 @@ private struct DeskView: View {
                 }.task(id: phase) {
                     guard phase == .active else { return }
                     while !Task.isCancelled {
+                        await Task { await desk.pollGroups() }.value
+                        do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                    }
+                }.task(id: phase) {
+                    guard phase == .active else { return }
+                    while !Task.isCancelled {
                         await Task { await desk.pollPins() }.value
                         do { try await Task.sleep(for: .seconds(8)) } catch { return }
                     }
