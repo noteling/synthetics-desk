@@ -1,0 +1,55 @@
+import Foundation
+
+struct GroupRecord: Identifiable, Decodable, Sendable {
+    let id, name: String
+    let request_id: UUID
+    let members: [String]
+    let names: [String: String]
+    let latest_id: String?
+}
+
+public struct DeskGroup: Identifiable, Sendable {
+    let pairing: UUID
+    let record: GroupRecord
+    public var id: String { record.id }
+    public var name: String { record.name }
+    public var members: [String] { record.members }
+    public var requestID: UUID { record.request_id }
+
+    init(_ record: GroupRecord, pairing: UUID) throws {
+        let ids = Set(record.members)
+        guard ids.count >= 2, ids.count == record.members.count,
+              ids.allSatisfy(valid), !ids.contains("human") else { throw ChatError.invalid }
+        self.record = record
+        self.pairing = pairing
+    }
+
+    public func label(_ author: String) -> String {
+        if author == "human" { return "You" }
+        guard let name = record.names[author], !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return "Member" }
+        return name
+    }
+}
+
+public struct GroupMessage: Identifiable, Decodable, Sendable {
+    public struct Delivery: Decodable, Sendable {
+        public enum State: String, Decodable, Sendable { case queued, slow, delivered, unavailable, failed }
+        public enum Turn: String, Decodable, Sendable { case waiting, running, passed, answered, failed }
+        public let employee: String
+        public let state: State
+        public let turn: Turn?
+    }
+    public let id, time, author, text: String
+    public let seq: Int
+    public let parent: String?
+    public let mentions: [String]
+    public let request_id: UUID?
+    public let delivery: [Delivery]
+
+    func matches(_ members: Set<String>) -> Bool {
+        (author == "human" || members.contains(author)) &&
+        members.isSuperset(of: mentions) &&
+        Set(delivery.map(\.employee)) == members && delivery.count == members.count
+    }
+}

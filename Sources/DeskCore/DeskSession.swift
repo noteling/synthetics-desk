@@ -763,3 +763,50 @@ extension DeskSession {
         return current() ? verified : nil
     }
 }
+
+extension DeskSession {
+    public func readGroups() async throws -> [DeskGroup] {
+        let scope = pairing
+        let rows: [GroupRecord] = try await groupSnapshot("/api/v1/chat/groups", scope)
+        return try rows.map { try DeskGroup($0, pairing: scope) }
+    }
+
+    public func readTimeline(_ group: DeskGroup) async throws -> [GroupMessage] {
+        let rows: [GroupMessage] = try await groupSnapshot("/api/v1/chat/groups/\(group.id)/timeline", group.pairing)
+        let members = Set(group.members)
+        guard rows.allSatisfy({ $0.matches(members) }),
+              zip(rows, rows.dropFirst()).allSatisfy({ $0.seq > $1.seq }) else { throw ChatError.invalid }
+        return rows
+    }
+
+    // Status can change without a new message. Replace the entire snapshot
+    // atomically, restarting at most once on concurrent changes or cursor loss.
+    private func groupSnapshot<Row>(_ path: String, _ scope: UUID) async throws -> [Row]
+        where Row: Identifiable & Decodable, Row.ID == String {
+        func read(_ endpoint: String) async throws -> Data {
+            guard paired, !sideRequestExpired, pairing == scope, !Task.isCancelled else { throw CancellationError() }
+            var request = URLRequest(url: URL(string: origin + endpoint)!)
+            request.setValue(cookie, forHTTPHeaderField: "Cookie")
+            let (data, response) = try await send(request)
+            guard pairing == scope, !sideRequestExpired else { throw CancellationError() }
+            guard response.url == request.url else { throw ChatError.invalid }
+            if response.statusCode == 401 { expireAfterSideRequest() }
+            try Task.checkCancellation()
+            if response.statusCode == 404 && endpoint != path { throw ChatError.restart }
+            guard response.statusCode == 200 else { throw ChatError(status: response.statusCode) }
+            return data
+        }
+        for attempt in 0...1 {
+            do {
+                let data = try await read(path)
+                var page = try ChatPage<Row>(path: path) { _ in data }
+                while let cursor = page.older {
+                    let next = try await read(path + "?older=" + cursor)
+                    try page.more { _ in next }
+                }
+                return page.rows
+            } catch ChatError.restart where attempt == 0 { continue }
+        }
+        throw ChatError.restart
+    }
+}

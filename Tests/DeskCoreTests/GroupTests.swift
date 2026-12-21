@@ -1,0 +1,91 @@
+import Foundation
+import Testing
+@testable import DeskCore
+
+@MainActor private final class GroupWire {
+    var status = 409
+    var calls = 0
+    var rotate = false
+    var bad = ""
+    var failures = 1
+    var first = 0
+    lazy var desk: DeskSession = DeskSession { [unowned self] request in
+        let url = request.url!
+        let cookie = "desk=" + String(repeating: "a", count: 64)
+        func reply(_ code: Int, _ body: String = "") -> (Data, HTTPURLResponse) {
+            (Data(body.utf8), HTTPURLResponse(url: url, statusCode: code, httpVersion: nil,
+                                              headerFields: ["Set-Cookie":cookie])!)
+        }
+        if url.path == "/pair" { return reply(303) }
+        if url.path == "/api/v1/inbox" { return reply(200, #"{"needs_you":[],"worth_noticing":[],"blockers":[],"you_could":[]}"#) }
+        #expect(request.value(forHTTPHeaderField: "Cookie") == cookie)
+        #expect(request.httpMethod == "GET")
+        calls += 1
+        if rotate {
+            desk.disconnect()
+            await desk.pair("new")
+        }
+        if url.path == "/api/v1/chat/groups" {
+            return reply(200, """
+            {"path":"\(url.path)","older":null,"cursor":null,"rows":[
+            {"name":"Crew","id":"g","members":["a","b"],"names":{"a":"Alex"},"latest_id":"r101","request_id":"12345678-1234-1234-1234-123456789012"}]}
+            """)
+        }
+        #expect(url.path == "/api/v1/chat/groups/g/timeline")
+        let more = url.query != nil
+        if more {
+            #expect(url.query == "older=next")
+            if failures > 0 { failures -= 1; return reply(status) }
+        } else { first += 1 }
+        let state = first == 1 ? "queued" : "slow"
+        let rows = (more ? 1...1 : 2...101).reversed().map { n in
+            """
+            {"id":"r\(n)","seq":\(bad == "seq" ? 1 : n),"time":"now","author":"\(bad == "author" ? "x" : "human")","text":"hello","parent":null,
+            "mentions":["\(bad == "mention" ? "x" : "a")"],"request_id":null,
+            "delivery":[{"employee":"a","state":"\(state)","turn":"waiting"},{"employee":"\(bad == "duplicate" ? "a" : "b")","state":"delivered","turn":null}]}
+            """
+        }.joined(separator: ",")
+        return reply(200, """
+        {"path":"\(url.path)","cursor":\(more ? "\"next\"" : "null"),"older":\(more ? "null" : "\"next\""),"rows":[\(rows)]}
+        """)
+    }
+}
+
+@MainActor @Test(arguments: [409,404]) func groupRestart(status: Int) async throws {
+    let w = GroupWire()
+    w.status = status
+    await w.desk.pair("test")
+    let groups = try await w.desk.readGroups()
+    let group = try #require(groups.first)
+    #expect(group.label("b") == "Member")
+    #expect(group.label("human") == "You")
+    let rows = try await w.desk.readTimeline(group)
+    #expect(rows.count == 101)
+    #expect(rows.first?.delivery.first?.state == .slow)
+    #expect(w.calls == 5)
+    w.failures = 3
+    await #expect(throws: ChatError.restart) { try await w.desk.readTimeline(group) }
+    #expect(w.calls == 9)
+}
+
+@MainActor @Test func groupRotation() async throws {
+    let w = GroupWire()
+    await w.desk.pair("test")
+    let groups = try await w.desk.readGroups()
+    let group = try #require(groups.first)
+    w.rotate = true
+    await #expect(throws: CancellationError.self) { try await w.desk.readGroups() }
+    w.rotate = false
+    await #expect(throws: CancellationError.self) { try await w.desk.readTimeline(group) }
+    #expect(w.calls == 2)
+}
+
+@MainActor @Test(arguments: ["seq","author","mention","duplicate"]) func groupValidation(bad: String) async throws {
+    let w = GroupWire()
+    w.bad = bad
+    w.failures = 0
+    await w.desk.pair("test")
+    let groups = try await w.desk.readGroups()
+    let group = try #require(groups.first)
+    await #expect(throws: ChatError.invalid) { try await w.desk.readTimeline(group) }
+}
