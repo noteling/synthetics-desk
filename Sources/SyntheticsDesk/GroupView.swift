@@ -13,7 +13,7 @@ struct GroupView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Owner only · Only this group’s transcript is routed. Employees keep their normal memory and tools. This isn’t isolation.")
+            Text("Everyone in this group sees its messages.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if desk.panel.problem {
                 Text("Couldn’t refresh groups. Retrying…").foregroundStyle(.orange)
@@ -46,7 +46,7 @@ struct GroupView: View {
             } else if let group = desk.panel.selected {
                 Text(group.name).font(.title2)
                 transcript(group)
-                Text("All members receive messages. Delivered means stored, not read. Select mentions below; typing @ doesn’t mention anyone.")
+                Text("Tap names below to mention someone.")
                     .font(.caption).foregroundStyle(.secondary)
                 ScrollView(.horizontal) {
                     HStack {
