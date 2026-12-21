@@ -19,43 +19,53 @@ struct ChatBrowser: View {
 
     private func browser(maximum: CGFloat) -> some View {
         HStack(spacing: 0) {
-            EmployeeSidebar(people: chat.employees.rows, sample: desk == nil, selected: chat.employee?.id,
+            EmployeeSidebar(desk: desk, people: chat.employees.rows, sample: desk == nil, selected: desk?.panel.route == nil ? chat.employee?.id : nil,
                             more: chat.employees.older != nil, fresh: desk?.chatError == nil,
                             unread: desk?.unread ?? [], pins: { desk?.pins(for: $0).count ?? 0 }, navigate: navigate)
                 .disabled(navigationLocked)
             Divider()
-            VStack(spacing: 0) {
-                if let person = chat.employee {
-                    header(person).disabled(navigationLocked)
-                    Divider()
-                    if let desk {
-                        QuestionShelf(desk: desk, employee: person.id)
-                    }
-                    transcript(person).disabled(navigationLocked)
-                    if desk?.chatError == nil, let activity = person.typing(at: .now) {
-                        Text(activity).font(.callout).foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal).padding(.bottom, 6)
-                    }
-                } else {
-                    ContentUnavailableView("No employees enabled", systemImage: "person.2")
-                }
+            if let desk, let route = desk.panel.route {
+                GroupView(desk: desk, route: route, people: chat.employees.rows,
+                          more: chat.employees.older != nil)
+                    .id(route).disabled(navigationLocked)
+            } else {
+                direct(maximum: maximum)
+            }
+        }
+    }
+
+    private func direct(maximum: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            if let person = chat.employee {
+                header(person).disabled(navigationLocked)
                 Divider()
                 if let desk {
-                    if let sent = desk.outgoing {
-                        SubmissionView(desk: desk, sent: sent)
-                    }
-                    if let target = desk.destination {
-                        AttachmentComposer(desk: desk, target: target, maximum: maximum)
-                            .id(target)
-                    }
-                } else {
-                    HStack {
-                        TextField("Read-only sample", text: .constant(""), axis: .vertical)
-                            .textFieldStyle(.roundedBorder)
-                        Button("Send") {}.buttonStyle(.borderedProminent)
-                    }.disabled(true).padding()
+                    QuestionShelf(desk: desk, employee: person.id)
                 }
+                transcript(person).disabled(navigationLocked)
+                if desk?.chatError == nil, let activity = person.typing(at: .now) {
+                    Text(activity).font(.callout).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal).padding(.bottom, 6)
+                }
+            } else {
+                ContentUnavailableView("No employees enabled", systemImage: "person.2")
+            }
+            Divider()
+            if let desk {
+                if let sent = desk.outgoing {
+                    SubmissionView(desk: desk, sent: sent)
+                }
+                if let target = desk.destination {
+                    AttachmentComposer(desk: desk, target: target, maximum: maximum)
+                        .id(target)
+                }
+            } else {
+                HStack {
+                    TextField("Read-only sample", text: .constant(""), axis: .vertical)
+                        .textFieldStyle(.roundedBorder)
+                    Button("Send") {}.buttonStyle(.borderedProminent)
+                }.disabled(true).padding()
             }
         }
     }

@@ -2,6 +2,8 @@ import DeskCore
 import SwiftUI
 
 struct EmployeeSidebar: View {
+    private enum Choice: Hashable { case dm(String), group(GroupRoute) }
+    let desk: DeskSession?
     let people: [ChatEmployee]
     let sample: Bool
     @AppStorage("directMessageOrder.v1") private var saved = Data()
@@ -37,7 +39,26 @@ struct EmployeeSidebar: View {
                     .help("Find employee by name")
                     .accessibilityLabel("Find employee")
             }.padding(10)
-            List(selection: Binding(get: { selected }, set: { if let id = $0 { choose(id) } })) {
+            let choice = desk?.panel.route.map(Choice.group) ?? selected.map(Choice.dm)
+            List(selection: Binding(get: { choice }, set: { item in
+                switch item {
+                case .dm(let id): choose(id)
+                case .group(let route):
+                    query = ""
+                    searching = false
+                    desk?.showGroup(route)
+                case nil: break
+                }
+            })) {
+                if let desk, desk.panel.enabled {
+                    Section("Groups") {
+                        Label("New group", systemImage: "plus").tag(Choice.group(.create))
+                        ForEach(desk.panel.groups) { group in
+                            Label { Text(group.name) } icon: { Image(systemName: "person.3") }
+                                .tag(Choice.group(.thread(group.id)))
+                        }
+                    }
+                }
                 Section("Direct messages") {
                     ForEach(directory.rows) { row in
                         HStack {
@@ -56,7 +77,7 @@ struct EmployeeSidebar: View {
                                 Circle().fill(.blue).frame(width: 9, height: 9)
                                     .accessibilityLabel("Unread replies").help("Unread replies")
                             }
-                        }.badge(pins(row.id)).tag(row.id)
+                        }.badge(pins(row.id)).tag(Choice.dm(row.id))
                         .moveDisabled(!query.isEmpty)
                     }
                     .onMove { offsets, destination in

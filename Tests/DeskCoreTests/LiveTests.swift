@@ -785,3 +785,32 @@ import Testing
         #expect(copy == expected)
     }
 }
+
+@MainActor @Test func groupNavigation() async {
+    let server = Backend(), desk = server.desk
+    await desk.pair("test", port: "9898")
+    await desk.chatRead(.start)
+    desk.showGroup(.create)
+    await desk.chatRead(.poll)
+    #expect(desk.panel.route == .create)
+    server.interrupt = { desk.showGroup(.thread("g")) }
+    await desk.chatRead(.employee("ash"))
+    #expect(desk.panel.route == .thread("g"))
+    #expect(desk.chat?.employee?.id == "fern")
+    await desk.chatRead(.employee("ash"))
+    #expect(desk.chat?.employee?.id == "ash")
+    #expect(desk.panel.route == nil)
+}
+
+@MainActor @Test func hiddenDirect() async throws {
+    let server = Backend(), desk = server.desk
+    let target = try await prepared(server)
+    desk.showGroup(.create)
+    #expect(desk.destination == nil)
+    desk.edit("late callback", at: target)
+    await desk.compose(target)
+    #expect(server.posts.isEmpty)
+    await desk.chatRead(.employee("fern"))
+    #expect(desk.destination == target)
+    #expect(desk.file(at: target) != nil)
+}

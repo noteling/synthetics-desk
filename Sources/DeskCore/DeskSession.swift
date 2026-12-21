@@ -62,7 +62,18 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     @ObservationIgnored private var signal: Task<Void, Never>?
     private var burst = UUID()
     private var sideRequestExpired = false
-    private var pairing = UUID()
+    public private(set) var pairing = UUID()
+    public private(set) var panel = GroupPanel()
+    private var groupReadID: UUID?
+    public private(set) var groupWrite: GroupWrite? {
+        didSet {
+            // Covers immediate receipts, retries and later snapshot reconciliation alike.
+            guard let write = groupWrite, case .accepted = write.state else { return }
+            let route = write.groupID.map(GroupRoute.thread) ?? .create
+            let submitted = GroupDraft(text: write.content, people: Set(write.employees))
+            if panel.drafts[route] == submitted { panel.drafts[route] = nil }
+        }
+    }
     private var dots = ReplyDots()
     public var unread: Set<String> { dots.unread }
 
@@ -390,6 +401,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             }
             guard readID == id else { return }
             if updated.employee?.id != destination?.employee { stopTyping() }
+            if case .employee = action { showGroup(nil) }
             chat = updated
             dots.refresh(updated.employees.rows)
             if let outgoing, let employee = updated.employee,
@@ -429,6 +441,9 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         pinReadID = nil
         pinsUnavailable = false
         pinBoard = PinBoard()
+        groupWrite = nil
+        panel = GroupPanel()
+        groupReadID = nil
         pairing = UUID()
         dots = ReplyDots()
         files.removeAll()
@@ -566,7 +581,7 @@ extension DeskSession {
     }
 
     public var destination: Destination? {
-        guard let employee = chat?.employee else { return nil }
+        guard panel.route == nil, let employee = chat?.employee else { return nil }
         return Destination(pairing: pairing, employee: employee.id)
     }
 
@@ -761,5 +776,220 @@ extension DeskSession {
             return file
         }.value
         return current() ? verified : nil
+    }
+}
+
+extension DeskSession {
+    public func readGroups() async throws -> [DeskGroup] {
+        let scope = pairing
+        let rows: [GroupRecord] = try await groupSnapshot("/api/v1/chat/groups", scope)
+        let groups = try rows.map { try DeskGroup($0, pairing: scope) }
+        reconcile(groups: groups)
+        return groups
+    }
+
+    public func readTimeline(_ group: DeskGroup) async throws -> [GroupMessage] {
+        let rows: [GroupMessage] = try await groupSnapshot("/api/v1/chat/groups/\(group.id)/timeline", group.pairing)
+        let members = Set(group.members)
+        guard rows.allSatisfy({ $0.matches(members) }),
+              zip(rows, rows.dropFirst()).allSatisfy({ $0.seq > $1.seq }) else { throw ChatError.invalid }
+        reconcile(group: group, rows: rows)
+        return rows
+    }
+
+    // Status can change without a new message. Replace the entire snapshot
+    // atomically, restarting at most once on concurrent changes or cursor loss.
+    private func groupSnapshot<Row>(_ path: String, _ scope: UUID) async throws -> [Row]
+        where Row: Identifiable & Decodable, Row.ID == String {
+        func read(_ endpoint: String) async throws -> Data {
+            guard paired, !sideRequestExpired, pairing == scope, !Task.isCancelled else { throw CancellationError() }
+            var request = URLRequest(url: URL(string: origin + endpoint)!)
+            request.setValue(cookie, forHTTPHeaderField: "Cookie")
+            let (data, response) = try await send(request)
+            guard pairing == scope, !sideRequestExpired else { throw CancellationError() }
+            guard response.url == request.url else { throw ChatError.invalid }
+            if response.statusCode == 401 { expireAfterSideRequest() }
+            try Task.checkCancellation()
+            if response.statusCode == 404 && endpoint != path { throw ChatError.restart }
+            guard response.statusCode == 200 else { throw ChatError(status: response.statusCode) }
+            return data
+        }
+        for attempt in 0...1 {
+            do {
+                let data = try await read(path)
+                var page = try ChatPage<Row>(path: path) { _ in data }
+                while let cursor = page.older {
+                    let next = try await read(path + "?older=" + cursor)
+                    try page.more { _ in next }
+                }
+                return page.rows
+            } catch ChatError.restart where attempt == 0 { continue }
+        }
+        throw ChatError.restart
+    }
+}
+
+extension DeskSession {
+    public func submitDraft(_ draft: GroupDraft, at route: GroupRoute, pairing scope: UUID) async {
+        guard scope == pairing, panel.enabled, panel.route == route, draft == panel.draft else { return }
+        let ids = draft.people.sorted()
+        switch route {
+        case .create:
+            await createGroup(draft.text, members: ids, pairing: scope)
+        case .thread:
+            guard let group = panel.selected else { return }
+            await sendGroup(group, text: draft.text, mentions: ids)
+        }
+    }
+
+    public func createGroup(_ name: String, members: [String], pairing scope: UUID) async {
+        guard scope == pairing, name.utf8.count <= 80, ChatSubmission.allowed(name),
+              members.count >= 2, Set(members).count == members.count,
+              members.allSatisfy(valid), !members.contains("human") else { return }
+        await submitGroup(GroupWrite(groupID: nil, content: name, employees: members))
+    }
+
+    public func sendGroup(_ group: DeskGroup, text: String, mentions: [String]) async {
+        guard group.pairing == pairing, ChatSubmission.allowed(text),
+              Set(mentions).count == mentions.count, Set(group.members).isSuperset(of: mentions) else { return }
+        await submitGroup(GroupWrite(groupID: group.id, content: text, employees: mentions))
+    }
+
+    public func retryGroup(_ id: UUID) async {
+        guard let write = groupWrite, write.id == id,
+              write.state == .notSent || write.state == .unconfirmed else { return }
+        await submitGroup(write)
+    }
+
+    public func dismissGroupWrite(_ id: UUID) {
+        guard groupWrite?.id == id, groupWrite?.state != .pending else { return }
+        groupWrite = nil
+    }
+
+    func reconcile(groups: [DeskGroup]) {
+        guard let write = groupWrite, write.state == .unconfirmed, write.groupID == nil,
+              let match = groups.first(where: { $0.pairing == pairing && $0.requestID == write.id }) else { return }
+        groupWrite?.state = .accepted(match.id)
+    }
+
+    func reconcile(group: DeskGroup, rows: [GroupMessage]) {
+        guard let write = groupWrite, write.state == .unconfirmed,
+              group.pairing == pairing, group.id == write.groupID,
+              let match = rows.first(where: { $0.author == "human" && $0.request_id == write.id }) else { return }
+        groupWrite?.state = .accepted(match.id)
+    }
+
+    // A fresh refusal can't disprove an earlier POST with a lost receipt.
+    private func submitGroup(_ write: GroupWrite) async {
+        guard paired, !sideRequestExpired, groupWrite == nil || groupWrite?.id == write.id else { return }
+        groupWrite = write
+        groupWrite?.state = .pending
+        let scope = pairing
+        var request = URLRequest(url: URL(string: origin + write.endpoint)!)
+        request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        var posted = false
+        var outcome: GroupWrite.State = .unconfirmed
+        defer {
+            if scope == pairing, groupWrite?.id == write.id { groupWrite?.state = outcome }
+        }
+        do {
+            func response() async throws -> Data {
+                try Task.checkCancellation()
+                let (data, result) = try await send(request)
+                guard scope == pairing, !sideRequestExpired, result.url == request.url else { throw ChatError.invalid }
+                if result.statusCode == 401 { expireAfterSideRequest() }
+                guard result.statusCode == 200 else {
+                    if [400,403,404,409,413].contains(result.statusCode), write.state != .unconfirmed {
+                        outcome = .rejected
+                    }
+                    throw ChatError(status: result.statusCode)
+                }
+                return data
+            }
+            let auth = try await response()
+            request.httpBody = try write.payload(auth)
+            request.httpMethod = "POST"
+            request.setValue(origin, forHTTPHeaderField: "Origin")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            posted = true
+            struct Receipt: Decodable { let id, receipt: String }
+            let body = try await response()
+            let receipt = try JSONDecoder().decode(Receipt.self, from: body)
+            if receipt.receipt == "accepted", valid(receipt.id) { outcome = .accepted(receipt.id) }
+        } catch {
+            if !posted, write.state != .unconfirmed, outcome != .rejected { outcome = .notSent }
+        }
+    }
+}
+
+extension DeskSession {
+    public func showGroup(_ route: GroupRoute?) {
+        guard route != panel.route else { return }
+        groupReadID = nil
+        if route != nil {
+            // A newer group selection supersedes any in-flight DM navigation.
+            readID = nil
+            stopTyping()
+        }
+        panel.route = route
+        panel.messages = []
+        panel.loaded = false
+    }
+
+    public func editGroup(_ draft: GroupDraft, at route: GroupRoute, pairing scope: UUID) {
+        guard pairing == scope, panel.route == route else { return }
+        panel.drafts[route] = draft
+    }
+
+    // Independent of the DM reader. A status-only change doesn't advance latest_id.
+    public func pollGroups() async {
+        guard paired, groupReadID == nil else { return }
+        let id = UUID()
+        groupReadID = id
+        defer { if groupReadID == id { groupReadID = nil } }
+        do {
+            let list = try await readGroups()
+            guard groupReadID == id else { return }
+            panel.groups = list
+            panel.enabled = true
+            panel.problem = false
+        } catch {
+            guard groupReadID == id else { return }
+            if let failure = error as? ChatError, failure == .missing || failure == .disabled {
+                // Feature off. Keep the route so the DM composer never takes its place.
+                panel.enabled = false
+                panel.groups = []
+                panel.messages = []
+                panel.loaded = false
+                panel.problem = false
+            } else {
+                panel.problem = true
+            }
+            return
+        }
+        guard let group = panel.selected else {
+            panel.messages = []
+            panel.loaded = false
+            return
+        }
+        do {
+            let rows = try await readTimeline(group)
+            guard groupReadID == id else { return }
+            panel.messages = rows
+            panel.loaded = true
+            if let write = groupWrite, write.groupID == group.id,
+               case .accepted(let id) = write.state,
+               rows.contains(where: { $0.id == id && $0.author == "human" && $0.request_id == write.id }) {
+                groupWrite = nil
+            }
+        } catch {
+            guard groupReadID == id else { return }
+            if let failure = error as? ChatError, failure == .missing || failure == .disabled {
+                panel.groups.removeAll { $0.id == group.id }
+                panel.messages = []
+                panel.loaded = false
+            }
+            panel.problem = true
+        }
     }
 }
