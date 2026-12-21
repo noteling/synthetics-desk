@@ -3,6 +3,9 @@ import SwiftUI
 
 struct EmployeeSidebar: View {
     let people: [ChatEmployee]
+    let sample: Bool
+    @AppStorage("directMessageOrder.v1") private var saved = Data()
+    @State private var sampleOrder = Data()
     let selected: String?
     let more, fresh: Bool
     let unread: Set<String>
@@ -19,7 +22,9 @@ struct EmployeeSidebar: View {
     }
 
     var body: some View {
-        let directory = EmployeeDirectory(people, query: query, more: more, unread: unread)
+        let preference = sample ? $sampleOrder : $saved
+        let order = DMOrder(people, saved: preference.wrappedValue)
+        let directory = EmployeeDirectory(order.people, query: query, more: more, unread: unread)
         VStack(spacing: 0) {
             HStack {
                 TextField("Find employee", text: $query)
@@ -52,6 +57,10 @@ struct EmployeeSidebar: View {
                                     .accessibilityLabel("Unread replies").help("Unread replies")
                             }
                         }.badge(pins(row.id)).tag(row.id)
+                        .moveDisabled(!query.isEmpty)
+                    }
+                    .onMove { offsets, destination in
+                        preference.wrappedValue = order.moving(offsets, to: destination)
                     }
                     if directory.rows.isEmpty {
                         Text(more ? "No matches loaded" : "No matches").foregroundStyle(.secondary)
@@ -61,6 +70,9 @@ struct EmployeeSidebar: View {
                     }
                 }
             }.listStyle(.sidebar)
+            .onChange(of: people.map(\.id), initial: true) {
+                if preference.wrappedValue != order.data { preference.wrappedValue = order.data }
+            }
         }.frame(width: 220)
     }
 }
