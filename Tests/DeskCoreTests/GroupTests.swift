@@ -4,6 +4,8 @@ import Testing
 
 @MainActor private final class GroupWire {
     var status = 409
+    var off = false
+    var leave = false
     var calls = 0
     var rotate = false
     var bad = ""
@@ -26,12 +28,14 @@ import Testing
             await desk.pair("new")
         }
         if url.path == "/api/v1/chat/groups" {
+            if off { return reply(404) }
             return reply(200, """
             {"path":"\(url.path)","older":null,"cursor":null,"rows":[
             {"name":"Crew","id":"g","members":["a","b"],"names":{"a":"Alex"},"latest_id":"r101","request_id":"12345678-1234-1234-1234-123456789012"}]}
             """)
         }
         #expect(url.path == "/api/v1/chat/groups/g/timeline")
+        if leave { desk.showGroup(nil) }
         let more = url.query != nil
         if more {
             #expect(url.query == "older=next")
@@ -88,4 +92,66 @@ import Testing
     let groups = try await w.desk.readGroups()
     let group = try #require(groups.first)
     await #expect(throws: ChatError.invalid) { try await w.desk.readTimeline(group) }
+}
+
+@MainActor @Test func panelPoll() async throws {
+    let w = GroupWire()
+    let d = w.desk
+    w.failures = 0
+    await d.pair("test")
+    await d.pollGroups()
+    let group = try #require(d.panel.groups.first)
+    d.showGroup(.thread(group.id))
+    await d.pollGroups()
+    #expect(d.panel.messages.first?.delivery.first?.state == .queued)
+    await d.pollGroups()
+    #expect(d.panel.messages.first?.delivery.first?.state == .slow)
+    w.bad = "seq"
+    await d.pollGroups()
+    #expect(d.panel.problem)
+    #expect(d.panel.messages.count == 101)
+    w.off = true
+    await d.pollGroups()
+    #expect(!d.panel.enabled)
+    #expect(d.panel.selected == nil)
+    #expect(d.panel.route == .thread("g"))
+    #expect(d.panel.messages.isEmpty)
+    w.off = false
+    w.bad = ""
+    w.leave = true
+    await d.pollGroups()
+    #expect(d.panel.route == nil)
+    #expect(d.panel.messages.isEmpty)
+}
+
+@MainActor @Test func panelDraft() async throws {
+    let w = GroupWire()
+    let d = w.desk
+    await d.pair("test")
+    await d.pollGroups()
+    d.showGroup(.create)
+    let scope = d.pairing
+    let create = GroupDraft(text: "Crew", people: ["a","b"])
+    d.editGroup(create, at: .create, pairing: scope)
+    d.showGroup(.thread("g"))
+    #expect(d.panel.draft == GroupDraft())
+    d.editGroup(GroupDraft(text: "late"), at: .create, pairing: scope)
+    #expect(d.panel.draft == GroupDraft())
+    let message = GroupDraft(text: "@Alex", people: [])
+    d.editGroup(message, at: .thread("g"), pairing: scope)
+    #expect(d.panel.draft == message)
+    d.showGroup(.create)
+    #expect(d.panel.draft == create)
+    d.disconnect()
+    #expect(d.panel.route == nil)
+    #expect(d.panel.groups.isEmpty)
+    await d.pair("test")
+    await d.pollGroups()
+    d.showGroup(.create)
+    d.editGroup(create, at: .create, pairing: scope)
+    #expect(d.panel.draft == GroupDraft())
+    w.rotate = true
+    await d.pollGroups()
+    #expect(!d.panel.problem)
+    #expect(d.panel.route == nil)
 }

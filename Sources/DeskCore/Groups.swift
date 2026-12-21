@@ -79,3 +79,33 @@ public struct GroupWrite: Identifiable, Sendable {
         ] as [String: Any])
     }
 }
+
+public enum GroupRoute: Hashable, Sendable {
+    case create, thread(String)
+}
+
+public struct GroupDraft: Equatable, Sendable {
+    public var text: String
+    public var people: Set<String>
+
+    public init(text: String = "", people: Set<String> = []) {
+        self.text = text
+        self.people = people
+    }
+}
+
+public struct GroupPanel {
+    public internal(set) var groups: [DeskGroup] = []
+    public internal(set) var route: GroupRoute?
+    public internal(set) var messages: [GroupMessage] = []
+    public internal(set) var enabled = false
+    public internal(set) var problem = false
+    public internal(set) var loaded = false
+    var drafts: [GroupRoute: GroupDraft] = [:]
+
+    public var draft: GroupDraft { route.flatMap { drafts[$0] } ?? GroupDraft() }
+    public var selected: DeskGroup? {
+        guard case .thread(let id) = route else { return nil }
+        return groups.first { $0.id == id }
+    }
+}

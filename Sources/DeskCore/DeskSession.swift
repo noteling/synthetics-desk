@@ -63,6 +63,8 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     private var burst = UUID()
     private var sideRequestExpired = false
     public private(set) var pairing = UUID()
+    public private(set) var panel = GroupPanel()
+    private var groupReadID: UUID?
     public private(set) var groupWrite: GroupWrite?
     private var dots = ReplyDots()
     public var unread: Set<String> { dots.unread }
@@ -431,6 +433,8 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         pinsUnavailable = false
         pinBoard = PinBoard()
         groupWrite = nil
+        panel = GroupPanel()
+        groupReadID = nil
         pairing = UUID()
         dots = ReplyDots()
         files.removeAll()
@@ -893,6 +897,63 @@ extension DeskSession {
             if receipt.receipt == "accepted", valid(receipt.id) { outcome = .accepted(receipt.id) }
         } catch {
             if !posted, write.state != .unconfirmed, outcome != .rejected { outcome = .notSent }
+        }
+    }
+}
+
+extension DeskSession {
+    public func showGroup(_ route: GroupRoute?) {
+        guard route != panel.route else { return }
+        groupReadID = nil
+        if route != nil { stopTyping() }
+        panel.route = route
+        panel.messages = []
+        panel.loaded = false
+    }
+
+    public func editGroup(_ draft: GroupDraft, at route: GroupRoute, pairing scope: UUID) {
+        guard pairing == scope, panel.route == route else { return }
+        panel.drafts[route] = draft
+    }
+
+    // Independent of the DM reader. A status-only change doesn't advance latest_id.
+    public func pollGroups() async {
+        guard paired, groupReadID == nil else { return }
+        let id = UUID()
+        groupReadID = id
+        defer { if groupReadID == id { groupReadID = nil } }
+        do {
+            let list = try await readGroups()
+            guard groupReadID == id else { return }
+            panel.groups = list
+            panel.enabled = true
+            panel.problem = false
+        } catch {
+            guard groupReadID == id else { return }
+            if (error as? ChatError) == .missing {
+                // Feature off. Keep the route so the DM composer never takes its place.
+                panel.enabled = false
+                panel.groups = []
+                panel.messages = []
+                panel.loaded = false
+                panel.problem = false
+            } else {
+                panel.problem = true
+            }
+            return
+        }
+        guard let group = panel.selected else {
+            panel.messages = []
+            panel.loaded = false
+            return
+        }
+        do {
+            let rows = try await readTimeline(group)
+            guard groupReadID == id else { return }
+            panel.messages = rows
+            panel.loaded = true
+        } catch {
+            if groupReadID == id { panel.problem = true }
         }
     }
 }
