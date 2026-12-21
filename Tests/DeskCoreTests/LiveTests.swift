@@ -766,7 +766,7 @@ import Testing
 @MainActor @Test func uploadRefusalCopy() async throws {
     let size = "This file is too large; choose a file of 10 MiB or less."
     let cap = "There isn’t enough attachment space in this chat; remove an older file or try a smaller one."
-    let type = "Desk couldn’t read this file; choose a valid PNG, JPEG, PDF, or UTF-8 TXT, Markdown or CSV file."
+    let type = "The server didn’t accept this file type."
     let fallback = "Try a smaller file or remove an older file to free up attachment space."
     for (code, message, expected) in [
         (413, size, size), (413, cap, cap), (415, type, type),
@@ -784,4 +784,43 @@ import Testing
         let copy = sent.uploadRefusal
         #expect(copy == expected)
     }
+}
+
+@MainActor @Test func genericFileRoundTrip() async throws {
+    let server = Backend(), desk = server.desk
+    server.mime = "application/octet-stream"
+    server.metadata = server.metadata.replacingOccurrences(of: "a.txt", with: "archive.zip")
+        .replacingOccurrences(of: "text/plain", with: server.mime)
+    server.media = "[\(server.metadata)]"
+    await desk.pair("test", port: "9898")
+    await desk.chatRead(.start)
+    let target = try #require(desk.destination)
+    let row = try #require(desk.chat?.timeline.last)
+    #expect(server.downloads.isEmpty)
+    let bytes = Data("abc".utf8)
+    #expect(await desk.download(row, at: target)?.bytes == bytes)
+    server.download = "abd"
+    #expect(await desk.download(row, at: target) == nil)
+    desk.attach(try DraftFile(name: "archive.zip", bytes: bytes), at: target)
+    #expect(server.uploads.isEmpty)
+    await desk.compose(target)
+    #expect(server.uploads.last?.value(forHTTPHeaderField: "Content-Type") == server.mime)
+    #expect(server.uploads.last?.httpBody == bytes)
+    #expect(server.posts.first?["attachment_handle"] as? String == String(repeating: "a", count: 64))
+}
+
+@MainActor @Test func genericDownloadStaysOpaque() async throws {
+    let server = Backend(), desk = server.desk
+    server.mime = "application/octet-stream"
+    server.metadata = server.metadata.replacingOccurrences(of: "text/plain", with: server.mime)
+    server.media = "[\(server.metadata)]"
+    await desk.pair("test", port: "9898")
+    await desk.chatRead(.start)
+    let target = try #require(desk.destination)
+    let row = try #require(desk.chat?.timeline.last)
+    #expect(await desk.download(row, at: target)?.mime == server.mime)
+    // Do not accept an upload receipt that silently changes MIME.
+    desk.attach(try DraftFile(name: "a.txt", bytes: Data("abc".utf8)), at: target)
+    await desk.compose(target)
+    #expect(server.posts.isEmpty)
 }

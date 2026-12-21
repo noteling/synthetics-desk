@@ -153,7 +153,7 @@ private struct MediaView: View {
         panel.nameFieldStringValue = file.name
         guard panel.runModal() == .OK, let url = panel.url, desk.currentFile(row, at: target) else { return }
         do {
-            try file.bytes.write(to: url, options: .atomic)
+            try file.save(to: url)
             notice = "Saved"
         } catch {
             notice = "Couldn’t save this file."
