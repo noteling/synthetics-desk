@@ -62,3 +62,16 @@ assignment and serves only an isolated scoped projection; unavailable or
 unverifiable source means denied, never an empty success. No trusted effects,
 markup, attachments, cursors or implicit read receipts. Projection population, freshness, revocation
 and access isolation require separate review; no shared writable authority.
+
+### Service process assumptions
+
+HistoryChild is for a dedicated native service only, not a general child
+launcher. Bootstrap must validate a fixed, installer-owned consumer executable
+and dependencies under immutable ancestors before use. Only this serial queue
+spawns and reaps, SIGCHLD default, standard descriptors open, no concurrent
+fork or generic waiters. Child runs as service UID (therefore trusted as part
+of the service), no descendants. No command line parameters beyond argv[0];
+empty environment, working directory /, null stdio and close-by-default except
+explicit file actions. Timeout rejects the reply; synchronous spawn or kernel
+cleanup may take longer than the authorization window. No new reads while
+cleanup blocks. ConsumerFixture is test-only, never a release consumer.
