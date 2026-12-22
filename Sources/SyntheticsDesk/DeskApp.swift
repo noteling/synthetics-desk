@@ -185,6 +185,9 @@ private struct DeskView: View {
                 .disabled(desk.busy)
                 .interactiveDismissDisabled()
         }
+        .onChange(of: phase == .active && section == .chat, initial: true) { _, active in
+            desk.setSidebarActive(active)
+        }
         .onChange(of: section) { _, selected in
             if selected == .admin, desk.paired, desk.inbox == nil {
                 Task { await desk.refresh() }

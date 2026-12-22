@@ -209,6 +209,27 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         await loadInbox()
     }
 
+    // Date both sources from request start, not completion. A suspended
+    // read must not revive status after blur or a visit to Admin.
+    var sidebarTime: () -> ContinuousClock.Instant = { .now }
+    private var sidebarEpoch: UUID?
+    private var rosterRead: ContinuousClock.Instant?
+    private var inboxRead: ContinuousClock.Instant?
+
+    public func setSidebarActive(_ active: Bool) {
+        sidebarEpoch = active ? UUID() : nil
+        rosterRead = nil
+        inboxRead = nil
+    }
+
+    public func sidebarInbox(at now: ContinuousClock.Instant = .now) -> Inbox? {
+        // Allow normal scheduling jitter on 2s roster / 8s inbox polls.
+        guard sidebarEpoch != nil, chatError == nil, !pinsUnavailable,
+              let rosterRead, now < rosterRead + .seconds(6),
+              let inboxRead, now < inboxRead + .seconds(16) else { return nil }
+        return inbox
+    }
+
     private var pinReadID: UUID?
     public private(set) var pinsUnavailable = false
 
@@ -223,6 +244,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     }
 
     private func loadInbox(poll: UUID? = nil) async {
+        let epoch = sidebarEpoch, started = sidebarTime()
         var request = URLRequest(url: URL(string: origin + "/api/v1/inbox")!)
         request.setValue(cookie, forHTTPHeaderField: "Cookie")
         do {
@@ -240,6 +262,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             guard response.statusCode == 200 else { throw URLError(.badServerResponse) }
             inbox = nil
             inbox = try JSONDecoder().decode(Inbox.self, from: data).validated()
+            inboxRead = epoch == sidebarEpoch ? started : nil
             pinsUnavailable = false
             // Only an unchanged, uniquely writable row keeps the browser handoff.
             if poll == nil || approvalItem.map({ inbox?.containsUniqueTarget($0) != true }) == true {
@@ -404,6 +427,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         guard paired, action == .start || chat != nil else { return }
         if action == .poll && readID != nil { return }
         let id = UUID()
+        let epoch = sidebarEpoch, started = sidebarTime()
         readID = id
         defer { if readID == id { readID = nil } }
         do {
@@ -431,9 +455,13 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
                updated.timeline.contains(where: { outgoing.matches($0, employee: employee.id) }) {
                 holdNext(after: outgoing, thread: outgoing.thread)
             }
+            if action == .start || action == .poll {
+                rosterRead = epoch == sidebarEpoch ? started : nil
+            }
             chatError = nil
         } catch {
             guard readID == id else { return }
+            rosterRead = nil
             let failure = error as? ChatError ?? .unavailable
             if failure == .expired {
                 clear()
@@ -479,6 +507,8 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         editor = nil
         result = nil
         cookie = nil
+        rosterRead = nil
+        inboxRead = nil
         inbox = nil
         message = nil
         readID = nil

@@ -96,6 +96,65 @@ import Testing
     }
 }
 
+@MainActor @Test func sidebarFreshness() async {
+    let server = Backend(), desk = server.desk
+    desk.setSidebarActive(true)
+    await desk.pair("test", port: "9898")
+    await desk.chatRead(.start)
+    #expect(desk.sidebarInbox() != nil)
+    #expect(desk.sidebarInbox(at: .now + .seconds(7)) == nil)
+    desk.setSidebarActive(false)
+    #expect(desk.sidebarInbox() == nil)
+    await desk.pollPins()
+    await desk.chatRead(.poll)
+    desk.setSidebarActive(true)
+    #expect(desk.sidebarInbox() == nil)
+    await desk.pollPins()
+    await desk.chatRead(.employee("ash"))
+    #expect(desk.sidebarInbox() == nil)
+    await desk.chatRead(.poll)
+    #expect(desk.sidebarInbox() != nil)
+    server.status = 503
+    await desk.chatRead(.poll)
+    server.status = 200
+    await desk.chatRead(.employee("fern"))
+    #expect(desk.chatError == nil)
+    #expect(desk.sidebarInbox() == nil)
+    await desk.chatRead(.poll)
+    #expect(desk.sidebarInbox() != nil)
+    server.interrupt = {
+        desk.setSidebarActive(false)
+        desk.setSidebarActive(true)
+        await desk.pollPins()
+    }
+    await desk.chatRead(.poll)
+    #expect(desk.sidebarInbox() == nil)
+    await desk.chatRead(.poll)
+    #expect(desk.sidebarInbox() != nil)
+    desk.setSidebarActive(false)
+    desk.setSidebarActive(true)
+    await desk.chatRead(.poll)
+    #expect(desk.sidebarInbox() == nil)
+    await desk.pollPins()
+    #expect(desk.sidebarInbox() != nil)
+}
+
+@MainActor @Test func sidebarSlowReads() async {
+    let server = Backend(), desk = server.desk
+    var now = ContinuousClock.now
+    desk.sidebarTime = { now }
+    desk.setSidebarActive(true)
+    await desk.pair("test", port: "9898")
+    now += .seconds(16)
+    await desk.chatRead(.start)
+    #expect(desk.sidebarInbox(at: now) == nil)
+    await desk.pollPins()
+    #expect(desk.sidebarInbox(at: now) != nil)
+    server.interrupt = { now += .seconds(6) }
+    await desk.chatRead(.poll)
+    #expect(desk.sidebarInbox(at: now) == nil)
+}
+
 @MainActor @Test func livePages() async throws {
     let server = Backend(), desk = server.desk
     await desk.chatRead(.start)
