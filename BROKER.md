@@ -89,3 +89,10 @@ dependencies/resources, private file creation, executable identity and the
 actual chosen layout. Descriptor checks alone do not freeze content, attest
 signing, or cover later path resolution by the loader: no updates, mounts,
 namespace or policy changes while running. Stop and reprovision first.
+
+Consumer is a standalone hardened Mach-O, not an interpreter, script or
+bundle. Installer must check runtime flag, no entitlements and expected
+cdhash per slice. Broker uses PeerPin.consumer() with the protected consumer
+pin before launch: checks real/effective UID, path chain, all architectures
+against allowed hashes and native signing metadata. Offline tests sign
+disposable copies of ConsumerFixture ad hoc; no identity or keychain needed.

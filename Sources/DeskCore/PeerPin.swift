@@ -39,7 +39,6 @@ struct PeerPin {
         var code: SecCode?
         var requirement: SecRequirement?
         var disk: SecStaticCode?
-        var info: CFDictionary?
         guard let rule, xpc_get_type(message) == XPC_TYPE_DICTIONARY,
               let remote = xpc_dictionary_get_remote_connection(message),
               SecRequirementCreateWithString(rule as CFString, [], &requirement) == errSecSuccess,
@@ -48,13 +47,47 @@ struct PeerPin {
               SecCodeCheckValidity(code, [], requirement) == errSecSuccess,
               SecCodeCopyStaticCode(code, [], &disk) == errSecSuccess, let disk,
               SecStaticCodeCheckValidity(disk, SecCSFlags(rawValue: kSecCSStrictValidate), requirement) == errSecSuccess,
-              SecCodeCopySigningInformation(disk, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              matches(disk, actual: xpc_connection_get_euid(remote)) else { return false }
+        return true
+    }
+
+    /// Standalone consumer only. Installer must attest runtime and no
+    /// entitlements on every provisioned slice, including non-native ones.
+    func validConsumer(service: uid_t) -> Bool {
+        var requirement: SecRequirement?
+        var disk: SecStaticCode?
+        let flags = SecCSFlags(rawValue: kSecCSStrictValidate | kSecCSCheckAllArchitectures)
+        guard let rule,
+              SecRequirementCreateWithString(rule as CFString, [], &requirement) == errSecSuccess,
+              let requirement,
+              SecStaticCodeCreateWithPath(URL(fileURLWithPath: executable) as CFURL, [], &disk) == errSecSuccess,
+              let disk, SecStaticCodeCheckValidity(disk, flags, requirement) == errSecSuccess
+        else { return false }
+        return matches(disk, actual: service)
+    }
+
+    private func matches(_ disk: SecStaticCode, actual: uid_t) -> Bool {
+        var info: CFDictionary?
+        guard SecCodeCopySigningInformation(disk, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
               let fields = info as? [String: Any],
               let url = fields[kSecCodeInfoMainExecutable as String] as? URL, url.isFileURL,
               let flags = fields[kSecCodeInfoFlags as String] as? UInt32 else { return false }
         let raw = fields[kSecCodeInfoEntitlementsDict as String]
         guard let entries = (raw ?? [:]) as? [String: Any] else { return false }
-        return accepts(uid: xpc_connection_get_euid(remote), path: url.path,
+        return accepts(uid: actual, path: url.path,
                        flags: flags, entitlements: Set(entries.keys))
+    }
+}
+
+extension PeerPin {
+    /// Only the dedicated non-root broker may run the immutable consumer.
+    func consumer() -> HistoryChild? {
+        let service = geteuid()
+        guard getuid() == service, uid == service,
+              let fd = InstallPath.acquire(executable, .binary, service: service)
+        else { return nil }
+        defer { close(fd) }
+        guard validConsumer(service: service) else { return nil }
+        return HistoryChild(executable: executable)
     }
 }
