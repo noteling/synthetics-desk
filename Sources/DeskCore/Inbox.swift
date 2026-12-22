@@ -60,6 +60,7 @@ public struct Item: Decodable, Identifiable, Equatable {
 
     public let id, employee, home, title: String
     public private(set) var employee_id: String?
+    public private(set) var body: String?
     public let timestamp: String?
     public let ref: Reference
     public let waiting_for, since, wake_at: String?
@@ -68,7 +69,7 @@ public struct Item: Decodable, Identifiable, Equatable {
     // Local permission participates in equality so stale v1 taps cannot
     // open an otherwise identical v2 card.
     private enum CodingKeys: String, CodingKey {
-        case id, employee, home, title, employee_id, timestamp, ref, waiting_for, since, wake_at, on_whom
+        case id, employee, home, title, employee_id, body, timestamp, ref, waiting_for, since, wake_at, on_whom
     }
     public fileprivate(set) var readOnly = false
 

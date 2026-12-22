@@ -47,7 +47,7 @@ A desktop app for the person who works with Synthetics employees
 
 The goal: one window that shows what your employees need from you, and lets you talk to them:
 
-- **Needs you**: questions waiting for your answer. Answer in place.
+- **Needs you**: questions waiting for your answer. Read them in Admin or Chat.
 - **Worth noticing**: finished goals, results and reports.
 - **Blockers**: work that is stuck, on whom, and since when.
 - **You could**: suggestions from your employees, with yes or no.
@@ -107,7 +107,12 @@ from a work update.
 Tests run offline with simulated responses and the r1 fixture and check the
 [Desk API](https://github.com/noteling/synthetic/blob/main/docs/answer-desk.md#native-desk-v1)
 payload and receipt handling. A receipt means received, not processed.
-In **Needs you**, choose **Review question** to read the full current
+In **Needs you**, Admin and Chat show the full wrapped question when the
+inbox supplies it. Older servers may send only a shortened title. For a
+read-only question, check the employee’s chat for the original message or
+ask them for the details. A chat reply doesn’t formally answer the question
+or remove its pin. Use the web desk for approvals.
+When available, choose **Review question** to read the full current
 question in a separate sheet. Scroll the question without losing the answer
 controls. Type your answer and choose **Send answer**. An accepted receipt
 confirms storage only. Choose **Close and refresh** to return to the inbox.
