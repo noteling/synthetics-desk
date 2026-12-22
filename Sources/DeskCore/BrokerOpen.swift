@@ -118,3 +118,15 @@ extension BrokerOpen {
         return rows
     }
 }
+
+extension BrokerOpen {
+    func authorized(_ current: DeskBinding?) -> Bool {
+        switch state {
+        case let .pending(b, _, deadline), let .active(b, deadline):
+            guard let current, current.scope.valid, current == b else { return false }
+            return now() < deadline
+        case .fresh, .closed:
+            return false
+        }
+    }
+}

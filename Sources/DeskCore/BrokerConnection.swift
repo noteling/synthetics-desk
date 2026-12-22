@@ -14,11 +14,15 @@ final class BrokerConnection {
     struct Challenge: Equatable {
         let publicKey, wrapped, bytes: Data
     }
-    private let session = BrokerOpen()
+    private let session: BrokerOpen
+    private let now: () -> ContinuousClock.Instant
     private let epoch: BrokerEpoch
     private let policy: () -> BrokerScope?
     private let load: () -> DeskBinding?
-    init(epoch: BrokerEpoch, policy: @escaping () -> BrokerScope?, load: @escaping () -> DeskBinding?) {
+    init(epoch: BrokerEpoch, policy: @escaping () -> BrokerScope?, load: @escaping () -> DeskBinding?,
+         now: @escaping () -> ContinuousClock.Instant = { .now }) {
+        self.now = now
+        session = BrokerOpen(now: now)
         self.epoch = epoch
         self.policy = policy
         self.load = load
@@ -67,5 +71,21 @@ extension BrokerConnection {
             epoch.revoke()
             return .loggedOut
         }
+    }
+}
+
+extension BrokerConnection {
+    /// Caller must discard even a populated reply on false, and submit
+    /// immediately on true, without leaving the serial queue.
+    func prepare(_ message: xpc_object_t, reply: xpc_object_t, peer: () -> Data?,
+                 exchange: (Data, ContinuousClock.Instant) -> Data?) -> Bool {
+        let readLimit = now() + .seconds(5)
+        guard let response = route(message, peer: peer, exchange: exchange) else { return false }
+        response.write(to: reply)
+        // No data on logout; revocation is already committed.
+        if response == .loggedOut { return true }
+        guard session.authorized(current(peer)) else { invalidate(); return false }
+        if case .rows = response, now() >= readLimit { invalidate(); return false }
+        return true
     }
 }
