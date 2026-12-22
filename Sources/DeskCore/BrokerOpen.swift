@@ -16,6 +16,14 @@ struct DeskBinding: Equatable {
 }
 
 extension BrokerScope {
+    func appendFields(to bytes: inout Data) {
+        for id in [installation, generation, owner] +
+            pairs.flatMap({ [$0.home, $0.employee] }) {
+            withUnsafeBytes(of: UInt16(id.utf8.count).bigEndian) { bytes.append(contentsOf: $0) }
+            bytes.append(contentsOf: id.utf8)
+        }
+    }
+
     var valid: Bool {
         let ids = [installation, generation, owner] + pairs.flatMap { [$0.home, $0.employee] }
         return !pairs.isEmpty &&
@@ -51,12 +59,7 @@ final class BrokerOpen {
         bytes.append(SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) })
         bytes.append(b.peer)
         bytes.append(b.publicKey)
-        let scope = b.scope
-        for id in [scope.installation, scope.generation, scope.owner] +
-            scope.pairs.flatMap({ [$0.home, $0.employee] }) {
-            withUnsafeBytes(of: UInt16(id.utf8.count).bigEndian) { bytes.append(contentsOf: $0) }
-            bytes.append(contentsOf: id.utf8)
-        }
+        b.scope.appendFields(to: &bytes)
         state = .pending(b, bytes, now() + .seconds(60))
         return bytes
     }
