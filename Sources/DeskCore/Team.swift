@@ -14,7 +14,7 @@ struct TeamSnapshot: Decodable {
 
     struct Member: Decodable {
         let employee_id, employee, state: String
-        let reason, next_check, questions_state: String?
+        let health, reason, next_check, questions_state: String?
         let needs_count: Int?
         let today: Today?
     }
