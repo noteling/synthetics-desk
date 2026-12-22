@@ -39,11 +39,24 @@ public struct ChatEmployee: Decodable, Identifiable, Equatable {
     public func typing(at now: Date) -> String? {
         guard let processing, ["queued", "running"].contains(processing.state) else { return nil }
         let label = name + " is typing…"
-        guard processing.state == "running", let raw = processing.started_at else { return label }
+        guard let minutes = runningMinutes(at: now) else { return label }
+        return label + " · working for \(minutes)m"
+    }
+
+    func activity(at now: Date) -> String? {
+        switch processing?.state {
+        case "queued": return "Queued"
+        case "running": return runningMinutes(at: now).map { "Working for \($0)m" } ?? "Working"
+        default: return nil
+        }
+    }
+
+    private func runningMinutes(at now: Date) -> Int? {
+        guard processing?.state == "running", let raw = processing?.started_at else { return nil }
         let parser = ISO8601DateFormatter()
         if raw.contains(".") { parser.formatOptions.insert(.withFractionalSeconds) }
-        guard let start = parser.date(from: raw), now.timeIntervalSince(start) >= 60 else { return label }
-        return label + " · working for \(Int(now.timeIntervalSince(start) / 60))m"
+        guard let start = parser.date(from: raw), now.timeIntervalSince(start) >= 60 else { return nil }
+        return Int(now.timeIntervalSince(start) / 60)
     }
 }
 

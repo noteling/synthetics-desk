@@ -20,7 +20,8 @@ struct ChatBrowser: View {
     private func browser(maximum: CGFloat) -> some View {
         HStack(spacing: 0) {
             EmployeeSidebar(people: chat.employees.rows, sample: desk == nil, selected: chat.employee?.id,
-                            more: chat.employees.older != nil, fresh: desk?.chatError == nil,
+                            more: chat.employees.older != nil,
+                            inbox: desk?.chatError == nil && desk?.pinsUnavailable == false ? desk?.inbox : nil,
                             unread: desk?.unread ?? [], pins: { desk?.pins(for: $0).count ?? 0 }, navigate: navigate)
                 .disabled(navigationLocked)
             Divider()
