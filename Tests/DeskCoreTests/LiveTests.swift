@@ -17,6 +17,7 @@ import Testing
     var metadata = #"{"handle":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"a.txt","mime":"text/plain","size":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}"#
     var status = 200
     var postStatus = 200
+    var receiptIDs = [String]()
     var duringSend: (() async -> Void)?
     var posts = [[String: Any]]()
     var change = false
@@ -65,7 +66,7 @@ import Testing
             }
             return reply(request.httpMethod == "GET" ? 200 : postStatus, Data((request.httpMethod == "GET"
                 ? #"{"nonce":"n","token":"t"}"#
-                : #"{"thread":"slack7","id":"a","receipt":"accepted"}"#).utf8))
+                : #"{"thread":"slack7","id":"\#(receiptIDs.isEmpty ? "a" : receiptIDs.removeFirst())","receipt":"accepted"}"#).utf8))
         case "/pair": return reply(303, Data())
         case "/api/v1/inbox": return reply(200, Data(#"{"needs_you":[],"worth_noticing":[],"blockers":[],"you_could":[]}"#.utf8))
         default:
@@ -784,4 +785,39 @@ import Testing
         let copy = sent.uploadRefusal
         #expect(copy == expected)
     }
+}
+
+// On the old path the only local copy visible to Chat was outgoing.
+@MainActor @Test func continuousSend() async throws {
+    let server = Backend(), desk = server.desk
+    await desk.openChat("test", port: "9898")
+    let target = try #require(desk.destination)
+    server.receiptIDs = ["c", "a", "later"]
+    func check(_ texts: [String]) {
+        #expect(desk.chat?.timeline.map(\.id) == ["b"])
+        #expect(desk.localBubbles(for: "fern").map(\.text) == texts)
+    }
+    server.duringSend = {
+        check(["first"])
+        desk.edit("second", at: target)
+        await desk.compose(target)
+        check(["first", "second"])
+    }
+    server.interrupt = {
+        check(["first", "second"])
+        #expect(desk.localBubbles(for: "ash").isEmpty)
+    }
+    desk.edit("first", at: target)
+    await desk.compose(target)
+    check(["first", "second"]) // first poll lacks echo
+    await desk.chatRead(.moreHistory) // fixture contains accepted human IDs c and a
+    #expect(desk.localBubbles(for: "fern").isEmpty)
+    #expect(desk.chat?.timeline.map(\.id) == ["c", "a", "b"])
+
+    desk.edit("third", at: target)
+    await desk.compose(target)
+    #expect(desk.localBubbles(for: "fern").map(\.text) == ["third"])
+    desk.disconnect()
+    await desk.openChat("new", port: "9898")
+    #expect(desk.localBubbles(for: "fern").isEmpty)
 }

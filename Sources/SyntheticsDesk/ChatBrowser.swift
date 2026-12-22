@@ -42,7 +42,7 @@ struct ChatBrowser: View {
                 }
                 Divider()
                 if let desk {
-                    if let sent = desk.outgoing {
+                    if let sent = desk.outgoing, sent.state != .pending || sent.employee != chat.employee?.id {
                         SubmissionView(desk: desk, sent: sent)
                     }
                     if desk.editor == nil, let target = desk.destination {
@@ -78,12 +78,22 @@ struct ChatBrowser: View {
     }
 
     private func messages(_ person: ChatEmployee, height: CGFloat) -> some View {
+        let local = desk?.localBubbles(for: person.id) ?? []
+        return ScrollViewReader { reader in
+            timeline(person, height: height, local: local)
+                .onChange(of: local.last?.id) { _, latest in
+                    if let latest { reader.scrollTo(latest, anchor: .bottom) }
+                }
+        }
+    }
+
+    private func timeline(_ person: ChatEmployee, height: CGFloat, local: [LocalBubble]) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 6) {
                 if chat.history?.older != nil {
                     Button("Show older") { navigate(.moreHistory) }
                 }
-                if chat.timeline.isEmpty {
+                if chat.timeline.isEmpty && local.isEmpty {
                     Text("No messages yet")
                         .foregroundStyle(.secondary)
                 }
@@ -103,6 +113,19 @@ struct ChatBrowser: View {
                                        Task { await desk.display(message.id, at: target, active: true, visible: true) }
                                    }
                                })
+                }
+                ForEach(local) { row in
+                    VStack(alignment: .trailing, spacing: 5) {
+                        VStack(alignment: .leading) {
+                            if !row.text.isEmpty { MessageBody(text: row.text) }
+                            if let file = row.filename { Label(file, systemImage: "paperclip").lineLimit(1) }
+                        }
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 12))
+                        Text(row.status).font(.caption).foregroundStyle(.secondary)
+                    }
+                    .padding(.leading, 36)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }.padding()
         }
