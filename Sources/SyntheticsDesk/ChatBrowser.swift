@@ -172,7 +172,7 @@ private struct QuestionShelf: View {
                             HStack {
                                 if let item = pin.item {
                                     VStack(alignment: .leading) {
-                                        Text(item.title).textSelection(.enabled)
+                                        QuestionText(item: item)
                                         if let project = item.ref.project {
                                             Text(project).font(.caption)
                                         }
@@ -182,15 +182,15 @@ private struct QuestionShelf: View {
                                         Button("Review question") { Task { await desk.openPin(item) } }
                                             .buttonStyle(.borderedProminent)
                                             .disabled(desk.busy || desk.recovery != nil)
-                                    } else {
-                                        Text("Read-only").font(.caption)
                                     }
                                 } else {
                                     Text("Question unavailable · Status unknown")
                                 }
                             }
                         }
-                        Text("Chat messages don’t answer these questions.").font(.caption)
+                        if pins.contains(where: { $0.item?.canAnswer == true }) {
+                            Text("To answer, choose Review question rather than sending a chat message.").font(.caption)
+                        }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(12)
             }
