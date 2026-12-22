@@ -1,0 +1,198 @@
+# Protected Desk A / read-only contract 1 (agreed wire, not enabled)
+
+Separate protected distribution. No HTTP, cookies, persistent sessions, legacy
+fallback, writes, answers, actions, imports from homes or delivery side effects.
+Even history is unverified text. Screen control of an open Desk remains a risk.
+
+## Installer → service
+
+Trusted local setup provisions a dedicated non-login UID, system LaunchDaemon,
+immutable hardened releases/resources and launch configuration under protected
+ancestors. Provision opposite executable path, effective UID and exact allowed
+cdhashes by architecture independently for Desk, setup and native service.
+Require the OS peer code requirement before XPC activation and inspect live
+message identity on both sides before disclosure. No PID lookup, debug builds,
+employee-controlled configuration or Python interpreter as service identity.
+
+Installer independently provisions broker and protected consumer with matching
+installation, generation (fresh on every policy change), owner, and (home, employee)
+pairs with homes and employees each unique. IDs are nonempty printable
+ASCII strings (0x20–0x7e), max 256 bytes;
+home is a stable ID, never a path. Explicit owner if ambiguous. Stop all old
+writers, quarantine/drain pending effects, revoke legacy access, retire previous
+pins and invalidate sessions before cutover. No hot policy editing. Missing,
+invalid, stale or ambiguous inputs keep protected installs disconnected.
+
+## Desk ↔ broker (native only)
+
+Serialize transitions. Bind one random single-use challenge to the live
+connection, verified peer, operation, installation, generation, exact assignment
+and transaction; expire at 60 s continuous elapsed including sleep. Enrollment
+only within a protected, admin-authorized setup transaction already bound to
+that setup connection; verify proof against the exact submitted key and commit
+that key and its wrapped blob together once, never grant a read on enrollment.
+Open only for pinned Desk using the stored binding and a fresh proof (TOUCH.md).
+Burn pending state on attempt. Authorize only that connection for <12 h from
+verification. Revalidate scope and peer on every operation and before returning
+data. Error, interruption, logout-all, restart or expiry ends authority; no
+reconnection by handle. Never log proof material, identifiers or content.
+
+## Broker ↔ protected engine consumer (wire v1)
+
+One private inherited AF_UNIX SOCK_STREAM socketpair (child fd 3) to an independently installed immutable
+consumer child of the service, never a user endpoint. No descriptor inheritance
+by other processes, user environment, mutable code or home DB access. One
+child per read, one request at a time. One frame each way: uint32 big-endian byte count (1…1048576)
+then strict UTF-8 JSON object, exact keys/types, no duplicates or trailing
+data. Each sender must shutdown(write) after the frame; require EOF both
+ways and clean child exit before display, all within one continuous 5 s
+deadline from before spawn. Close on error or timeout; no automatic retry. No credential crosses.
+Example request (all fields strings):
+
+    {"v":"1","op":"history","request":"00000000-0000-4000-8000-000000000001","installation":"mac1","generation":"g1","owner":"o","home":"h","employee":"e"}
+
+Reply echoes every field exactly plus either "status":"denied" alone or
+"status":"ok" and "rows": an array of at most 100 objects with exactly
+"direction" ("owner" or "employee") and "text" (plain string), oldest first
+within the newest contiguous suffix fitting the frame and row limit. Deny
+if even the newest row cannot fit. Request is a fresh lowercase canonical UUID per read.
+Broker derives scope from its current binding, never caller-provided owner or
+path. Consumer independently checks current protected ownership and exact
+assignment and serves only an isolated scoped projection; unavailable or
+unverifiable source means denied, never an empty success. No trusted effects,
+markup, attachments, cursors or implicit read receipts. Projection population, freshness, revocation
+and access isolation require separate review; no shared writable authority.
+
+### Service process assumptions
+
+HistoryChild is for a dedicated native service only, not a general child
+launcher. Bootstrap must validate a fixed, installer-owned consumer executable
+and dependencies under immutable ancestors before use. Only this serial queue
+spawns and reaps, SIGCHLD default, standard descriptors open, no concurrent
+fork or generic waiters. Child runs as service UID (therefore trusted as part
+of the service), no descendants. No command line parameters beyond argv[0];
+empty environment, working directory /, null stdio and close-by-default except
+explicit file actions. Timeout rejects the reply; synchronous spawn or kernel
+cleanup may take longer than the authorization window. No new reads while
+cleanup blocks. ConsumerFixture is test-only, never a release consumer.
+
+### InstallPath bootstrap constraint (not yet connected)
+
+For the initial layout choose fixed absolute printable ASCII paths without
+aliases. Walk from / using no-follow descriptors. Require root-owned ancestors
+without group/other write or special bits, root-owned single-link regular
+policy and executable files under the same restrictions, dedicated service
+0700 state directory. Reject *any* extended ACL including deny-only ACLs;
+do not modify an existing system directory to make it eligible. Installer
+must independently check trusted local mounts, ownership enforcement,
+dependencies/resources, private file creation, executable identity and the
+actual chosen layout. Descriptor checks alone do not freeze content, attest
+signing, or cover later path resolution by the loader: no updates, mounts,
+namespace or policy changes while running. Stop and reprovision first.
+
+Consumer is a standalone hardened Mach-O, not an interpreter, script or
+bundle. Installer must check runtime flag, no entitlements and expected
+cdhash per slice. Broker uses PeerPin.consumer() with the protected consumer
+pin before launch: checks real/effective UID, path chain, all architectures
+against allowed hashes and native signing metadata. Offline tests sign
+disposable copies of ConsumerFixture ad hoc; no identity or keychain needed.
+
+### Message pins
+
+PeerPin.verifiedHash returns the exact validated slice's cdhash, not the
+first allowed hash. Match that against the transaction and binding. Require
+canonical executable paths (e.g. /private/var, not /var); do not resolve
+aliases provided by a client. SecCodeCreateWithXPCMessage uses the message
+audit token; xpc_connection_get_euid is a connection-time check. Thus
+provision only immutable peers that never transfer endpoints, exec other
+images, or change credentials. The anonymousPeer regression exercises both
+request and synchronous reply dictionaries in one hardened disposable process.
+It does not test separate UIDs, a Mach service, launchd or installation.
+
+### Desk connection lifecycle (offline core)
+
+Allocate one BrokerConnection per accepted Desk connection, retaining the
+current shared BrokerEpoch even before the first message. On logout-all revoke
+the epoch, cancel existing transports and admit only new connections into a
+new epoch. Serialize these operations with reads and reply submission. On
+transport failure, invalid input or interruption invalidate the connection;
+never replace its state on the same transport. Each operation supplies a
+closure checking the original incoming message against the installed Desk pin.
+Use independent protected policy, BindingStore.load and a checked consumer;
+no requester-supplied paths or identity. Scope validation precedes Swift
+string comparison (even non-ASCII input may compare equal to ASCII). A failed
+check closes the session, including a failure after the consumer returns.
+This core doesn't itself receive messages, rotate epochs or install policy.
+
+### Desk request/reply dictionaries
+
+Use one outstanding request at a time on a single connection. Every request
+and success reply carries "op" (XPC uint64). No other keys except as listed:
+
+| op | request | success reply |
+| --- | --- | --- |
+| 1 | — | key, wrapped, challenge |
+| 2 | value (DER proof) | — |
+| 3 | value (employee ID) | rows |
+| 4 | — | — |
+
+All fields except op and rows are XPC data, including IDs and row strings.
+Rows is an XPC array of dictionaries each containing direction and text in
+UTF-8 (length-delimited; preserve embedded NUL and empty text). Op 1 returns
+the stored public key, wrapped blob and exact bytes to sign. Op 2 opens only
+the issuing connection; op 3 reads history; op 4 requires an open session
+and revokes the entire epoch. Errors close the connection without a payload.
+Missing logout acknowledgement is inconclusive, never evidence of revocation.
+Neither codec authenticates the transport. Do not interpret a reply before
+verifying the broker's message pin; never send a proof on a new connection.
+
+### Serial listener
+
+BrokerListener owns the Desk epoch and peer table. Give start a fresh,
+inactive listener exactly once and retain the listener throughout service.
+A listener error retires all peers. A failed operation cancels that connection
+without submitting even a partially populated reply. On successful logout
+cancel siblings immediately, cancel the sender after its reply barrier and
+use a fresh epoch for newly accepted peers. Serialization is at dispatch
+time, not at client send time: this does not retract replies already
+submitted, purge a client's display, or prevent fresh proofs. A blocked
+consumer delays other operations including logout. The anonymous endpoint
+test injects identity checks and a disposable software signer; it does not
+demonstrate launchd connectivity, installation or actual biometric proof.
+
+### Read service composition (offline)
+
+BrokerService takes immutable installed scope, Desk and consumer pins and
+the state directory. It requires distinct UIDs, paths and disjoint cdhash
+sets for Desk and consumer. The consumer runs as the service, not the
+owner. Before constructing the listener, check the Desk path, existing
+binding, and consumer. Reopen protected state for each binding lookup and
+validate the consumer before every spawn. This composition cannot enroll;
+absent binding fails closed. Role validation is fixture-tested separately
+from the filesystem and code validation. No launchd registration or installed
+end-to-end service is exercised by those tests.
+
+### Broker read policy v1
+
+BrokerPolicy.load expects one fixed installer path, not a client parameter.
+Root-owned file, max 65536 bytes, exact Swift JSONEncoder sortedKeys +
+withoutEscapingSlashes UTF-8 (no newline). See installedPolicy for canonical
+fixture. Top-level fields: consumer, desk, scope, state (absolute private
+directory path), version (integer 1). Each pin has executable (absolute
+path), hashes (distinct base64-encoded 20-byte cdhashes), uid (integer).
+Scope has generation, installation, owner and pairs (ordered array of
+employee/home objects, same order for enrollment). Do not generate from
+user input, a binding, or consumer responses. Provision the opposite service
+pin independently for clients. Policy loading alone does not authorize setup.
+
+### DeskReadBroker executable (not installed)
+
+System launchd MachServices key **com.synthetics.desk.read.v1**. Supply
+argv[0] only. Fixed policy **/Library/Synthetics/Desk/broker.json**.
+Use the dedicated service UID and the process assumptions above. A client
+must target the system namespace (XPC_CONNECTION_MACH_SERVICE_PRIVILEGED),
+arm the broker requirement before activation and verify every original
+reply. No alternate address or command-line override. This executable has
+no setup endpoint. The bootstrap fixture injects the startup callback;
+it does not open a Mach service or exercise launchd. Do not install or
+launch it as part of the existing Desk build.
