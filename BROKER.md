@@ -108,3 +108,18 @@ provision only immutable peers that never transfer endpoints, exec other
 images, or change credentials. The anonymousPeer regression exercises both
 request and synchronous reply dictionaries in one hardened disposable process.
 It does not test separate UIDs, a Mach service, launchd or installation.
+
+### Desk connection lifecycle (offline core)
+
+Allocate one BrokerConnection per accepted Desk connection, retaining the
+current shared BrokerEpoch even before the first message. On logout-all revoke
+the epoch, cancel existing transports and admit only new connections into a
+new epoch. Serialize these operations with reads and reply submission. On
+transport failure, invalid input or interruption invalidate the connection;
+never replace its state on the same transport. Each operation supplies a
+closure checking the original incoming message against the installed Desk pin.
+Use independent protected policy, BindingStore.load and a checked consumer;
+no requester-supplied paths or identity. Scope validation precedes Swift
+string comparison (even non-ASCII input may compare equal to ASCII). A failed
+check closes the session, including a failure after the consumer returns.
+This core doesn't itself receive messages, rotate epochs or install policy.
