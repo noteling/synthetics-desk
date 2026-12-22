@@ -376,7 +376,32 @@ private struct SuggestionButtons: View {
     }
 }
 
-private struct LiveRow: View {
+// Both Admin lists and Chat use the same snapshot. Reading it never
+// fetches answer credentials or changes the state of a pin.
+struct QuestionText: View {
+    let item: Item
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let text = item.body, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(verbatim: text).textSelection(.enabled)
+            } else {
+                Text(verbatim: item.title).textSelection(.enabled)
+                if !item.canAnswer {
+                    Text("Full text: open this employee’s chat.").font(.caption)
+                }
+            }
+            if !item.canAnswer {
+                Text(verbatim: "Reply in Chat with " + item.employee + ". This won’t close the question. Use the web desk for approvals.")
+                    .font(.callout)
+            }
+        }
+        .lineLimit(nil)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+struct LiveRow: View {
     let item: Item
     let desk: DeskSession
 
@@ -384,10 +409,8 @@ private struct LiveRow: View {
         if let editor = desk.editor, editor.itemID == item.id {
             Label("Reviewing question", systemImage: "text.bubble")
         } else {
-            Text(item.title)
-            if item.readOnly {
-                Text("Read-only").font(.caption)
-            } else if item.canAnswer {
+            QuestionText(item: item)
+            if item.canAnswer {
                 Button("Review question") { Task { await desk.open(item) } }
                     .buttonStyle(.bordered)
                     .disabled(desk.busy || desk.editor != nil || desk.recovery != nil)
