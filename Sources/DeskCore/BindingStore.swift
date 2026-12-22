@@ -47,7 +47,7 @@ final class BindingStore: EnrollmentStore {
         return b
     }
 
-    func commitIfCurrent(_ grant: SetupGrant, binding b: DeskBinding) -> Bool {
+    func commitIfCurrent(_ grant: SetupGrant, binding b: DeskBinding, unexpired: () -> Bool) -> Bool {
         guard trusted, grant.scope == b.scope, grant.deskPeer == b.peer,
               let bytes = encode(b) else { return false }
         let name = "pending-" + UUID().uuidString
@@ -57,7 +57,7 @@ final class BindingStore: EnrollmentStore {
         let staged = fchmod(fd, 0o600) == 0 &&
             bytes.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) } == bytes.count &&
             fsync(fd) == 0
-        guard close(fd) == 0, staged, current() == grant else { return false }
+        guard close(fd) == 0, staged, current() == grant, unexpired() else { return false }
         return renameatx_np(directory, name, directory, "binding", UInt32(RENAME_EXCL)) == 0
     }
 }

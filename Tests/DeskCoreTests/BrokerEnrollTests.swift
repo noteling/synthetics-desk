@@ -15,9 +15,9 @@ private func grant(_ transaction: Data = tx, _ a: Data = setup, _ b: Data = desk
 private final class Store: EnrollmentStore {
     var binding: DeskBinding?
     var calls = 0
-    func commitIfCurrent(_ value: SetupGrant, binding: DeskBinding) -> Bool {
+    func commitIfCurrent(_ value: SetupGrant, binding: DeskBinding, unexpired: () -> Bool) -> Bool {
         calls += 1
-        guard value == grant(), self.binding == nil else { return false }
+        guard value == grant(), self.binding == nil, unexpired() else { return false }
         self.binding = binding
         return true
     }

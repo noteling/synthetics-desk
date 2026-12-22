@@ -9,7 +9,7 @@ struct SetupGrant: Equatable {
 /// Atomically require live authorization, exact grant and absent binding,
 /// consume the grant and publish one complete binding or fail closed.
 protocol EnrollmentStore {
-    func commitIfCurrent(_ grant: SetupGrant, binding: DeskBinding) -> Bool
+    func commitIfCurrent(_ grant: SetupGrant, binding: DeskBinding, unexpired: () -> Bool) -> Bool
 }
 
 final class BrokerEnroll {
@@ -49,7 +49,7 @@ final class BrokerEnroll {
               key.isValidSignature(sig, for: bytes), now() < deadline else { return false }
         let binding = DeskBinding(scope: g.scope, publicKey: result.publicKey,
                                   wrapped: result.wrapped, peer: g.deskPeer)
-        return store.commitIfCurrent(g, binding: binding)
+        return store.commitIfCurrent(g, binding: binding) { now() < deadline }
     }
 
     func invalidate() { state = .closed }
