@@ -145,3 +145,17 @@ and revokes the entire epoch. Errors close the connection without a payload.
 Missing logout acknowledgement is inconclusive, never evidence of revocation.
 Neither codec authenticates the transport. Do not interpret a reply before
 verifying the broker's message pin; never send a proof on a new connection.
+
+### Serial listener
+
+BrokerListener owns the Desk epoch and peer table. Give start a fresh,
+inactive listener exactly once and retain the listener throughout service.
+A listener error retires all peers. A failed operation cancels that connection
+without submitting even a partially populated reply. On successful logout
+cancel siblings immediately, cancel the sender after its reply barrier and
+use a fresh epoch for newly accepted peers. Serialization is at dispatch
+time, not at client send time: this does not retract replies already
+submitted, purge a client's display, or prevent fresh proofs. A blocked
+consumer delays other operations including logout. The anonymous endpoint
+test injects identity checks and a disposable software signer; it does not
+demonstrate launchd connectivity, installation or actual biometric proof.
