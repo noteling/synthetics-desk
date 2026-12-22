@@ -89,3 +89,23 @@ final class BrokerOpen {
 
     func invalidate() { state = .closed }
 }
+
+extension BrokerOpen {
+    /// Synchronous, serial broker queue. The exchange must honor the supplied
+    /// continuous deadline; never rely on its timeliness for authorization.
+    func history(employee: String, current: () -> DeskBinding?,
+                 exchange: (Data, Instant) -> Data?) -> [HistoryRow]? {
+        guard let binding = current(),
+              let pair = read(binding, employee: employee),
+              let wire = HistoryWire(scope: binding.scope, pair: pair)
+        else { invalidate(); return nil }
+
+        let deadline = now() + .seconds(5)
+        guard let response = exchange(wire.request, deadline),
+              let rows = wire.rows(response),
+              read(current(), employee: employee) == pair,
+              now() < deadline
+        else { invalidate(); return nil }
+        return rows
+    }
+}
