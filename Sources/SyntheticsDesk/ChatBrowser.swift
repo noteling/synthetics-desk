@@ -19,11 +19,14 @@ struct ChatBrowser: View {
 
     private func browser(maximum: CGFloat) -> some View {
         HStack(spacing: 0) {
-            EmployeeSidebar(people: chat.employees.rows, sample: desk == nil, selected: chat.employee?.id,
-                            more: chat.employees.older != nil,
-                            inbox: desk?.chatError == nil && desk?.pinsUnavailable == false ? desk?.inbox : nil,
-                            unread: desk?.unread ?? [], pins: { desk?.pins(for: $0).count ?? 0 }, navigate: navigate)
-                .disabled(navigationLocked)
+            // Expire even if both network tasks are suspended.
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                EmployeeSidebar(people: chat.employees.rows, sample: desk == nil, selected: chat.employee?.id,
+                                more: chat.employees.older != nil,
+                                inbox: phase == .active ? desk?.sidebarInbox() : nil,
+                                unread: desk?.unread ?? [], pins: { desk?.pins(for: $0).count ?? 0 }, navigate: navigate)
+            }
+            .disabled(navigationLocked)
             Divider()
             VStack(spacing: 0) {
                 if let person = chat.employee {

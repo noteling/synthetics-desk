@@ -88,6 +88,7 @@ struct EmployeeSidebar: View {
                                         Text(state.rawValue)
                                     }
                                 }
+                                Text("?  Status unavailable").font(.caption)
                             }.font(.body).foregroundStyle(.primary).padding(16)
                         }
                     }
