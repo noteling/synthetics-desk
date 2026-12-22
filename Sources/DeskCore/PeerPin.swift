@@ -4,10 +4,16 @@ import XPC
 
 /// Opposite release, from the independent installation policy only.
 /// Broker and Desk both need this gate. No entitlements allowed in v1.
-struct PeerPin {
+package struct PeerPin: Sendable {
     let uid: uid_t
     let executable: String
     let hashes: [Data]
+
+    package init(uid: uid_t, executable: String, hashes: [Data]) {
+        self.uid = uid
+        self.executable = executable
+        self.hashes = hashes
+    }
 
     private var rule: String? {
         let parts = executable.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
@@ -25,7 +31,7 @@ struct PeerPin {
     }
 
     // Call exactly once before activation. Never reuse a failed connection.
-    func arm(_ connection: xpc_connection_t) -> Bool {
+    package func arm(_ connection: xpc_connection_t) -> Bool {
         arm { xpc_connection_set_peer_code_signing_requirement(connection, $0) }
     }
 
@@ -35,7 +41,7 @@ struct PeerPin {
     }
 
     // Only original incoming dictionaries; derive sender from message audit token.
-    func verifies(_ message: xpc_object_t) -> Bool {
+    package func verifiedHash(_ message: xpc_object_t) -> Data? {
         var code: SecCode?
         var requirement: SecRequirement?
         var disk: SecStaticCode?
@@ -46,9 +52,8 @@ struct PeerPin {
               SecCodeCreateWithXPCMessage(message, [], &code) == errSecSuccess, let code,
               SecCodeCheckValidity(code, [], requirement) == errSecSuccess,
               SecCodeCopyStaticCode(code, [], &disk) == errSecSuccess, let disk,
-              SecStaticCodeCheckValidity(disk, SecCSFlags(rawValue: kSecCSStrictValidate), requirement) == errSecSuccess,
-              matches(disk, actual: xpc_connection_get_euid(remote)) else { return false }
-        return true
+              SecStaticCodeCheckValidity(disk, SecCSFlags(rawValue: kSecCSStrictValidate), requirement) == errSecSuccess else { return nil }
+        return matchedHash(disk, actual: xpc_connection_get_euid(remote))
     }
 
     /// Standalone consumer only. Installer must attest runtime and no
@@ -63,19 +68,21 @@ struct PeerPin {
               SecStaticCodeCreateWithPath(URL(fileURLWithPath: executable) as CFURL, [], &disk) == errSecSuccess,
               let disk, SecStaticCodeCheckValidity(disk, flags, requirement) == errSecSuccess
         else { return false }
-        return matches(disk, actual: service)
+        return matchedHash(disk, actual: service) != nil
     }
 
-    private func matches(_ disk: SecStaticCode, actual: uid_t) -> Bool {
+    private func matchedHash(_ disk: SecStaticCode, actual: uid_t) -> Data? {
         var info: CFDictionary?
         guard SecCodeCopySigningInformation(disk, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
               let fields = info as? [String: Any],
               let url = fields[kSecCodeInfoMainExecutable as String] as? URL, url.isFileURL,
-              let flags = fields[kSecCodeInfoFlags as String] as? UInt32 else { return false }
+              let flags = fields[kSecCodeInfoFlags as String] as? UInt32 else { return nil }
         let raw = fields[kSecCodeInfoEntitlementsDict as String]
-        guard let entries = (raw ?? [:]) as? [String: Any] else { return false }
-        return accepts(uid: actual, path: url.path,
-                       flags: flags, entitlements: Set(entries.keys))
+        guard let entries = (raw ?? [:]) as? [String: Any] else { return nil }
+        guard accepts(uid: actual, path: url.path, flags: flags, entitlements: Set(entries.keys)),
+              let hash = fields[kSecCodeInfoUnique as String] as? Data,
+              hashes.contains(hash) else { return nil }
+        return hash
     }
 }
 

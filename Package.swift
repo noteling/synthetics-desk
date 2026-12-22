@@ -8,7 +8,8 @@ let package = Package(
         .target(name: "DeskCore", resources: [.copy("fixture-r1.json"), .copy("chat-v1.json"), .copy("blockers-v1.json"), .copy("tags.json")]),
         .executableTarget(name: "SyntheticsDesk", dependencies: ["DeskCore"]),
         .executableTarget(name: "ConsumerFixture", path: "Tests/ConsumerFixture"),
-        .testTarget(name: "DeskCoreTests", dependencies: ["DeskCore", "ConsumerFixture"]),
+        .executableTarget(name: "PeerFixture", dependencies: ["DeskCore"], path: "Tests/PeerFixture"),
+        .testTarget(name: "DeskCoreTests", dependencies: ["DeskCore", "ConsumerFixture", "PeerFixture"]),
         .testTarget(name: "DeskViewTests", dependencies: ["DeskCore", "SyntheticsDesk"])
     ]
 )

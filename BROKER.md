@@ -96,3 +96,15 @@ cdhash per slice. Broker uses PeerPin.consumer() with the protected consumer
 pin before launch: checks real/effective UID, path chain, all architectures
 against allowed hashes and native signing metadata. Offline tests sign
 disposable copies of ConsumerFixture ad hoc; no identity or keychain needed.
+
+### Message pins
+
+PeerPin.verifiedHash returns the exact validated slice's cdhash, not the
+first allowed hash. Match that against the transaction and binding. Require
+canonical executable paths (e.g. /private/var, not /var); do not resolve
+aliases provided by a client. SecCodeCreateWithXPCMessage uses the message
+audit token; xpc_connection_get_euid is a connection-time check. Thus
+provision only immutable peers that never transfer endpoints, exec other
+images, or change credentials. The anonymousPeer regression exercises both
+request and synchronous reply dictionaries in one hardened disposable process.
+It does not test separate UIDs, a Mach service, launchd or installation.
