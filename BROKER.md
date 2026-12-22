@@ -171,3 +171,16 @@ validate the consumer before every spawn. This composition cannot enroll;
 absent binding fails closed. Role validation is fixture-tested separately
 from the filesystem and code validation. No launchd registration or installed
 end-to-end service is exercised by those tests.
+
+### Broker read policy v1
+
+BrokerPolicy.load expects one fixed installer path, not a client parameter.
+Root-owned file, max 65536 bytes, exact Swift JSONEncoder sortedKeys +
+withoutEscapingSlashes UTF-8 (no newline). See installedPolicy for canonical
+fixture. Top-level fields: consumer, desk, scope, state (absolute private
+directory path), version (integer 1). Each pin has executable (absolute
+path), hashes (distinct base64-encoded 20-byte cdhashes), uid (integer).
+Scope has generation, installation, owner and pairs (ordered array of
+employee/home objects, same order for enrollment). Do not generate from
+user input, a binding, or consumer responses. Provision the opposite service
+pin independently for clients. Policy loading alone does not authorize setup.
