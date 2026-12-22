@@ -107,9 +107,11 @@ In **Needs you**, choose **Review question** to read the full current
 question in a separate sheet. Scroll the question without losing the answer
 controls. Type your answer and choose **Send answer**. An accepted receipt
 confirms storage only. Choose **Close and refresh** to return to the inbox.
-If the server reports the question is no longer open during review or
-submission, Desk drops that snapshot and refreshes automatically. This
-closes the editor and discards its draft; it does not confirm your answer.
+If a question is unavailable during review or submission (404 or 409 not_open),
+Desk drops that snapshot and refreshes automatically. This does not prove
+the question is closed: a read-only server can list a title without
+allowing access to its details. Refreshing after that refusal
+closes the editor; it does not confirm your answer.
 If that reload fails, refresh manually or pair again after expiry.
 Suggestions use the same review step before Yes/No. Approval requests must use the web desk.
 Finish or close one question before opening another or refreshing. If a

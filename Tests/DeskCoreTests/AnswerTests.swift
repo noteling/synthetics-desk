@@ -179,6 +179,22 @@ import Testing
     }
 }
 
+@MainActor @Test func lookupFailureIsNotClosure() async throws {
+    // Carrier state isn't a detail permission. Simulate an open question
+    // still listed after GET returns the same opaque 404 as a closed one.
+    let server = try cardFixture([("south", "ash")])
+    let desk = await server.connect()
+    let pin = try #require(desk.pins(for: "ash").first?.item)
+    server.status = 404
+    server.body = Data(#"{"error":"not_open"}"#.utf8)
+    await desk.open(pin)
+    #expect(server.loads == 2)
+    #expect(desk.pins(for: "ash").first?.item == pin)
+    #expect(desk.editor == nil)
+    #expect(desk.message == "Question unavailable. Inbox refreshed.")
+    #expect(Reply.refresh.description.contains("unavailable"))
+}
+
 @MainActor @Test func closedDuringReviewOrSend() async throws {
     for statusCode in [404, 409] {
         for duringSend in [false, true] {
@@ -199,7 +215,7 @@ import Testing
             #expect(server.loads == 2)
             #expect(desk.editor == nil && desk.result == nil)
             #expect(desk.inbox?.needs_you.isEmpty == true)
-            #expect(desk.message?.contains("no longer open") == true)
+            #expect(desk.message?.contains("Question unavailable") == true)
             await desk.open(row)
             #expect(server.calls.count == (duringSend ? 2 : 1))
         }

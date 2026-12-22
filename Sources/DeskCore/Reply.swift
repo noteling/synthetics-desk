@@ -30,6 +30,7 @@ public enum Reply: Equatable {
         case 400: self = .invalid
         case 401: self = .pairAgain
         case 403: self = .forbidden
+        // Read-only enrollment and a closed question can both return 404 not_open.
         case 404: self = .refresh
         case 409:
             let error = try? JSONDecoder().decode([String: String].self, from: body)
@@ -61,7 +62,7 @@ extension Reply {
         case .invalid: "Invalid answer. Close and reopen the question."
         case .pairAgain: ChatError.expired.description
         case .forbidden: "Authorization failed. Refresh or pair again."
-        case .refresh: "Question no longer open. Refresh the inbox."
+        case .refresh: "Question unavailable. Refresh the inbox."
         case .approvalRequired: "Approval required. Use the Answer Desk web page."
         case .conflict: "A different answer was submitted. Refresh the inbox."
         case .unconfirmed: "Receipt not confirmed. Retry sends the identical answer."
