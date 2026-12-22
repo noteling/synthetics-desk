@@ -75,3 +75,17 @@ empty environment, working directory /, null stdio and close-by-default except
 explicit file actions. Timeout rejects the reply; synchronous spawn or kernel
 cleanup may take longer than the authorization window. No new reads while
 cleanup blocks. ConsumerFixture is test-only, never a release consumer.
+
+### InstallPath bootstrap constraint (not yet connected)
+
+For the initial layout choose fixed absolute printable ASCII paths without
+aliases. Walk from / using no-follow descriptors. Require root-owned ancestors
+without group/other write or special bits, root-owned single-link regular
+policy and executable files under the same restrictions, dedicated service
+0700 state directory. Reject *any* extended ACL including deny-only ACLs;
+do not modify an existing system directory to make it eligible. Installer
+must independently check trusted local mounts, ownership enforcement,
+dependencies/resources, private file creation, executable identity and the
+actual chosen layout. Descriptor checks alone do not freeze content, attest
+signing, or cover later path resolution by the loader: no updates, mounts,
+namespace or policy changes while running. Stop and reprovision first.
