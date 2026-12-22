@@ -123,3 +123,25 @@ no requester-supplied paths or identity. Scope validation precedes Swift
 string comparison (even non-ASCII input may compare equal to ASCII). A failed
 check closes the session, including a failure after the consumer returns.
 This core doesn't itself receive messages, rotate epochs or install policy.
+
+### Desk request/reply dictionaries
+
+Use one outstanding request at a time on a single connection. Every request
+and success reply carries "op" (XPC uint64). No other keys except as listed:
+
+| op | request | success reply |
+| --- | --- | --- |
+| 1 | — | key, wrapped, challenge |
+| 2 | value (DER proof) | — |
+| 3 | value (employee ID) | rows |
+| 4 | — | — |
+
+All fields except op and rows are XPC data, including IDs and row strings.
+Rows is an XPC array of dictionaries each containing direction and text in
+UTF-8 (length-delimited; preserve embedded NUL and empty text). Op 1 returns
+the stored public key, wrapped blob and exact bytes to sign. Op 2 opens only
+the issuing connection; op 3 reads history; op 4 requires an open session
+and revokes the entire epoch. Errors close the connection without a payload.
+Missing logout acknowledgement is inconclusive, never evidence of revocation.
+Neither codec authenticates the transport. Do not interpret a reply before
+verifying the broker's message pin; never send a proof on a new connection.
