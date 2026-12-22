@@ -78,6 +78,15 @@ final class BrokerOpen {
         return true
     }
 
+    /// Logout is an authenticated terminal operation, not a read.
+    func logout(_ current: DeskBinding?) -> Bool {
+        defer { invalidate() }
+        guard case let .active(b, deadline) = state,
+              let current, current.scope.valid, b == current,
+              now() < deadline else { return false }
+        return true
+    }
+
     // Check both before dispatch and before releasing the reply.
     func read(_ current: DeskBinding?, employee: String) -> BrokerScope.Pair? {
         guard case let .active(b, deadline) = state,

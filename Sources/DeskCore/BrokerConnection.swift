@@ -1,4 +1,5 @@
 import Foundation
+import XPC
 
 /// Shared by all connections accepted since the last logout. Confinement:
 /// service serial queue. Rotate to a new epoch only for newly accepted peers.
@@ -41,5 +42,30 @@ final class BrokerConnection {
     func history(employee: String, peer: () -> Data?,
                  exchange: (Data, ContinuousClock.Instant) -> Data?) -> [HistoryRow]? {
         session.history(employee: employee, current: { current(peer) }, exchange: exchange)
+    }
+}
+
+enum DeskResponse: Equatable {
+    case challenge(BrokerConnection.Challenge), opened, rows([HistoryRow]), loggedOut
+}
+
+extension BrokerConnection {
+    /// A nil result requires transport cancellation. On loggedOut the
+    /// listener must also retire every connection sharing this epoch.
+    func route(_ message: xpc_object_t, peer: () -> Data?,
+               exchange: (Data, ContinuousClock.Instant) -> Data?) -> DeskResponse? {
+        guard let request = DeskRequest(message) else { invalidate(); return nil }
+        switch request {
+        case .begin:
+            return begin(peer: peer).map(DeskResponse.challenge)
+        case let .finish(proof):
+            return finish(proof: proof, peer: peer) ? .opened : nil
+        case let .history(employee):
+            return history(employee: employee, peer: peer, exchange: exchange).map(DeskResponse.rows)
+        case .logoutAll:
+            guard session.logout(current(peer)) else { return nil }
+            epoch.revoke()
+            return .loggedOut
+        }
     }
 }
