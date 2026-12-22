@@ -297,7 +297,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             let failure = Reply(status: response.statusCode, body: data, submitted: Data())
             if case .unconfirmed = failure { return }
             if failure == .refresh {
-                await refreshAfterClosure()
+                await refreshAfterRefusal()
                 return
             }
             if failure == .pairAgain { clear() }
@@ -356,12 +356,12 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
                let answer = payload["answer"] {
                 recovery = Recovery(home: target.key.home, answer: answer)
             }
-            await refreshAfterClosure()
+            await refreshAfterRefusal()
             if paired && reply != .refresh {
                 message = reply == .conflict ? reply.description : "Answer refused. Check the inbox."
             }
         } else if reply == .refresh {
-            await refreshAfterClosure()
+            await refreshAfterRefusal()
         } else if reply == .pairAgain {
             clear()
             message = reply.description
@@ -371,14 +371,14 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     }
 
     // Called while busy: no other editor can open during the reload.
-    private func refreshAfterClosure() async {
+    private func refreshAfterRefusal() async {
         editor = nil
         result = nil
         inbox = nil
         await loadInbox()
         if paired {
-            message = message.map { "Question no longer open; refresh failed. " + $0 }
-                ?? "Question no longer open. Inbox refreshed."
+            message = message.map { "Question unavailable; refresh failed. " + $0 }
+                ?? "Question unavailable. Inbox refreshed."
         }
     }
 
