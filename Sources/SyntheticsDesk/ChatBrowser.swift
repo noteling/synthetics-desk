@@ -64,12 +64,12 @@ struct ChatBrowser: View {
     private func header(_ person: ChatEmployee) -> some View {
         HStack {
             VStack(alignment: .leading) {
-                Text(person.name).font(.headline)
+                Text(person.name).font(.title3.weight(.semibold))
                 Text(person.route == .configured ? "Route configured" : "Route unavailable")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-        }.padding()
+        }.padding(.horizontal, 16).padding(.vertical, 8)
     }
 
     private func transcript(_ person: ChatEmployee) -> some View {
@@ -90,12 +90,12 @@ struct ChatBrowser: View {
 
     private func timeline(_ person: ChatEmployee, height: CGFloat, local: [LocalBubble]) -> some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 6) {
+            LazyVStack(alignment: .leading, spacing: 8) {
                 if chat.history?.older != nil {
                     Button("Show older") { navigate(.moreHistory) }
                 }
                 if chat.timeline.isEmpty && local.isEmpty {
-                    Text("No messages yet")
+                    Text(desk == nil ? "No messages in this sample" : "No messages yet · Write below to start the conversation.")
                         .foregroundStyle(.secondary)
                 }
                 let rows = chat.timeline
@@ -116,19 +116,18 @@ struct ChatBrowser: View {
                                })
                 }
                 ForEach(local) { row in
-                    VStack(alignment: .trailing, spacing: 5) {
+                    VStack(alignment: .trailing, spacing: 4) {
                         VStack(alignment: .leading) {
                             if !row.text.isEmpty { MessageBody(text: row.text) }
                             if let file = row.filename { Label(file, systemImage: "paperclip").lineLimit(1) }
                         }
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                        .background(Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 12))
+                        .messageSurface(outgoing: true)
                         Text(row.status).font(.caption).foregroundStyle(.secondary)
                     }
                     .padding(.leading, 36)
                     .frame(maxWidth: .infinity, alignment: .trailing)
                 }
-            }.padding()
+            }.padding(16)
         }
         .coordinateSpace(name: "timeline")
         .defaultScrollAnchor(.bottom)
@@ -188,7 +187,11 @@ private struct QuestionShelf: View {
         if !pins.isEmpty {
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
-                    Label("Needs you", systemImage: "pin.fill").font(.headline)
+                    Label {
+                        Text("Needs you").font(.headline)
+                    } icon: {
+                        Image(systemName: "pin.fill").foregroundStyle(Color.accentColor)
+                    }
                     if desk.editor != nil {
                         Text("Reviewing question…")
                     } else {
@@ -216,10 +219,11 @@ private struct QuestionShelf: View {
                             Text("To answer, choose Review question rather than sending a chat message.").font(.caption)
                         }
                     }
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16).padding(.vertical, 8)
             }
             .frame(height: 108)
-            .background(.orange.opacity(0.13))
+            .background(Color(nsColor: .controlBackgroundColor))
             Divider()
         }
     }

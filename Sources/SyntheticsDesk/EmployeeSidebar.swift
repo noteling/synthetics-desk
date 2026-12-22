@@ -39,7 +39,7 @@ struct EmployeeSidebar: View {
                     .keyboardShortcut("k", modifiers: .command)
                     .help("Find employee by name")
                     .accessibilityLabel("Find employee")
-            }.padding(10)
+            }.padding(.horizontal, 16).padding(.vertical, 8)
             List(selection: Binding(get: { selected }, set: { if let id = $0 { choose(id) } })) {
                 Section {
                     ForEach(directory.rows) { row in
@@ -56,24 +56,25 @@ struct EmployeeSidebar: View {
                             }
                             Spacer()
                             if row.unread {
-                                Circle().fill(.blue).frame(width: 9, height: 9)
+                                Circle().fill(Color.accentColor).frame(width: 9, height: 9)
                                     .accessibilityLabel("Unread replies").help("Unread replies")
                             }
-                        }.badge(pins(row.id)).tag(row.id)
+                        }.padding(.vertical, 4).badge(pins(row.id)).tag(row.id)
                         .moveDisabled(!query.isEmpty)
                     }
                     .onMove { offsets, destination in
                         preference.wrappedValue = order.moving(offsets, to: destination)
                     }
                     if directory.rows.isEmpty {
-                        Text(more ? "No matches loaded" : "No matches").foregroundStyle(.secondary)
+                        Text(more ? "No matches loaded" : "No matches · Try a shorter name.")
+                            .foregroundStyle(.secondary)
                     }
                     if more {
                         Button("More employees") { navigate(.moreEmployees) }
                     }
                 } header: {
                     HStack {
-                        Text("Direct messages")
+                        Text("Direct messages").font(.subheadline.weight(.semibold))
                         Button { showKey.toggle() } label: {
                             Image(systemName: "questionmark.circle")
                         }

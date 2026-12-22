@@ -104,7 +104,8 @@ private struct DeskView: View {
                 if desk.busy { ProgressView().controlSize(.small) }
             }
             .disabled(desk.busy)
-            .padding()
+            .padding(.horizontal, 16).padding(.vertical, 8)
+            .background(.bar)
             Divider()
             if let message = desk.message, sample == nil {
                 HStack {
@@ -224,17 +225,25 @@ private struct InboxView: View {
                     }
                     if let rows = inbox.teamRows, !rows.isEmpty {
                         ForEach(rows) { row in
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(row.name).font(.headline)
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                    Text(row.name).font(.headline)
+                                    Spacer(minLength: 0)
+                                    Text(row.needsLabel(readFailed: desk.pinsUnavailable))
+                                        .font(.callout.weight(.medium))
+                                        .multilineTextAlignment(.trailing)
+                                        .padding(.horizontal, 8).padding(.vertical, 4)
+                                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+                                }
+                                .fixedSize(horizontal: false, vertical: true)
                                 Text(row.status)
-                                Text(row.usage()).foregroundStyle(.secondary)
+                                Text(row.usage()).font(.callout).foregroundStyle(.secondary)
                                     .help("Estimated subscription usage, not a bill.")
-                                Text(row.needsLabel(readFailed: desk.pinsUnavailable)).fontWeight(.medium)
                                 ForEach(row.questions) { item in
                                     Divider()
                                     LiveRow(item: item, desk: desk)
                                 }
-                            }.padding(.vertical, 5)
+                            }.padding(.vertical, 8)
                         }
                     } else {
                         Text("Team summary unavailable").foregroundStyle(.secondary)
@@ -292,7 +301,7 @@ private struct InboxView: View {
             if sample == nil {
                 Text(inbox.freshness()).font(.callout).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal).padding(.vertical, 6)
+                    .padding(.horizontal).padding(.vertical, 8)
                     .background(.bar)
             }
         }
@@ -307,7 +316,7 @@ private struct WaitRows: View {
         WaitFilter(snapshot: snapshot, filter: $filter)
         let rows = snapshot.rows(filter)
         if rows.isEmpty {
-            Text("No matching waits").foregroundStyle(.secondary)
+            Text("No matching waits · Try another filter.").foregroundStyle(.secondary)
         }
         ForEach(rows) { item in
             Entry(item: item) {
@@ -327,16 +336,16 @@ private struct Entry<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(item.employee).fontWeight(.semibold)
                 if let project = item.ref.project {
-                    Text(project).foregroundStyle(.secondary)
+                    Text(project).font(.callout).foregroundStyle(.secondary)
                 }
             }
             content()
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 8)
     }
 }
 
@@ -388,7 +397,7 @@ struct QuestionText: View {
             } else {
                 Text(verbatim: item.title).textSelection(.enabled)
                 if !item.canAnswer {
-                    Text("Full text: open this employee’s chat.").font(.caption)
+                    Text("Preview only").font(.caption).foregroundStyle(.secondary)
                 }
             }
             if !item.canAnswer {
