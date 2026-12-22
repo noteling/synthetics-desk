@@ -165,3 +165,16 @@ private func response(_ request: URLRequest, _ status: Int, _ header: String = c
     await desk.pair("code")
     #expect(desk.placeholder == nil)
 }
+
+@MainActor @Test func adminPartialFeed() async throws {
+    let partial = Data(#"{"questions_incomplete":true,"needs_you":[],"worth_noticing":[],"blockers":[],"you_could":[]}"#.utf8)
+    var calls = 0
+    let desk = DeskSession { request in
+        calls += 1
+        if calls == 1 { return (Data(), response(request, 303)) }
+        return (partial, response(request, 200))
+    }
+    await desk.pair("code")
+    #expect(desk.placeholder == nil)
+    #expect(desk.inbox?.questionsIncomplete == true)
+}

@@ -14,7 +14,8 @@ struct TeamSnapshot: Decodable {
 
     struct Member: Decodable {
         let employee_id, employee, state: String
-        let reason, next_check: String?
+        let reason, next_check, questions_state: String?
+        let needs_count: Int?
         let today: Today?
     }
 
@@ -70,6 +71,20 @@ public struct TeamRow: Identifiable {
     public var id: String { member.employee_id }
     public var name: String { member.employee }
     public var status: String { status(in: .current) }
+
+    // Only an explicit successful read agrees with a definitive local count.
+    public func needsLabel(readFailed: Bool) -> String {
+        let failure = "Couldn’t read \(name)’s questions"
+        guard !readFailed else { return failure }
+        switch member.questions_state {
+        case "ok" where member.needs_count == questions.count:
+            return "Needs you: \(questions.count)"
+        case "not_shared": return "\(name)’s questions aren’t shared"
+        case "refused": return failure + " · Access refused"
+        case "error": return failure
+        default: return "Question count unavailable"
+        }
+    }
 
     func status(in zone: TimeZone) -> String {
         switch member.state {

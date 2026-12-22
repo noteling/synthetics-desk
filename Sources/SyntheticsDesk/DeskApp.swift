@@ -217,6 +217,11 @@ private struct InboxView: View {
         List {
             if sample == nil {
                 Section("Team") {
+                    if desk.pinsUnavailable {
+                        Label("Couldn’t refresh questions. Showing the last update.", systemImage: "exclamationmark.triangle")
+                    } else if inbox.questionsIncomplete {
+                        Label("Some questions are unavailable.", systemImage: "exclamationmark.triangle")
+                    }
                     if let rows = inbox.teamRows, !rows.isEmpty {
                         ForEach(rows) { row in
                             VStack(alignment: .leading, spacing: 6) {
@@ -224,7 +229,7 @@ private struct InboxView: View {
                                 Text(row.status)
                                 Text(row.usage()).foregroundStyle(.secondary)
                                     .help("Estimated subscription usage, not a bill.")
-                                Text("Needs you: \(row.questions.count)").fontWeight(.medium)
+                                Text(row.needsLabel(readFailed: desk.pinsUnavailable)).fontWeight(.medium)
                                 ForEach(row.questions) { item in
                                     Divider()
                                     LiveRow(item: item, desk: desk)
@@ -380,7 +385,9 @@ private struct LiveRow: View {
             Label("Reviewing question", systemImage: "text.bubble")
         } else {
             Text(item.title)
-            if item.canAnswer {
+            if item.readOnly {
+                Text("Read-only").font(.caption)
+            } else if item.canAnswer {
                 Button("Review question") { Task { await desk.open(item) } }
                     .buttonStyle(.bordered)
                     .disabled(desk.busy || desk.editor != nil || desk.recovery != nil)
