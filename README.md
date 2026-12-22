@@ -104,7 +104,8 @@ Tests run offline with simulated responses and the r1 fixture and check the
 [Desk API](https://github.com/noteling/synthetic/blob/main/docs/answer-desk.md#native-desk-v1)
 payload and receipt handling. A receipt means received, not processed.
 In **Needs you**, choose **Review question** to read the full current
-question. Type your answer and choose **Send**. An accepted receipt
+question in a separate sheet. Scroll the question without losing the answer
+controls. Type your answer and choose **Send answer**. An accepted receipt
 confirms storage only. Choose **Close and refresh** to return to the inbox.
 If the server reports the question is no longer open during review or
 submission, Desk drops that snapshot and refreshes automatically. This

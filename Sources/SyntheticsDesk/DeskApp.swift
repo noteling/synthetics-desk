@@ -109,7 +109,7 @@ private struct DeskView: View {
             if let message = desk.message, sample == nil {
                 HStack {
                     Text(message).foregroundStyle(.secondary)
-                    if let url = desk.approvalURL {
+                    if message == Reply.approvalRequired.description, let url = desk.approvalURL {
                         Link("Review in browser", destination: url)
                     }
                 }.padding(6)
@@ -176,6 +176,15 @@ private struct DeskView: View {
                 InboxView(inbox: inbox, sample: nil, desk: desk)
             }
         }
+        // A fresh presentation per editor, independent of the pin/list scroll
+        // position. Only explicit editor actions may discard an uncertain retry.
+        .sheet(item: .constant(desk.editor)) { editor in
+            LiveAnswer(desk: desk, editor: editor, suggestion: editor.suggestion)
+                .frame(width: 480)
+                .padding(20)
+                .disabled(desk.busy)
+                .interactiveDismissDisabled()
+        }
         .onChange(of: section) { _, selected in
             if selected == .admin, desk.paired, desk.inbox == nil {
                 Task { await desk.refresh() }
@@ -218,7 +227,7 @@ private struct InboxView: View {
                                 Text("Needs you: \(row.questions.count)").fontWeight(.medium)
                                 ForEach(row.questions) { item in
                                     Divider()
-                                    LiveRow(item: item, desk: desk, suggestion: false)
+                                    LiveRow(item: item, desk: desk)
                                 }
                             }.padding(.vertical, 5)
                         }
@@ -234,7 +243,7 @@ private struct InboxView: View {
                             Text(sample.question.body)
                             AnswerField(question: sample.question)
                         } else {
-                            LiveRow(item: item, desk: desk, suggestion: false)
+                            LiveRow(item: item, desk: desk)
                         }
                     }
                 }
@@ -267,7 +276,7 @@ private struct InboxView: View {
                             Text(item.title)
                             SuggestionButtons()
                         } else {
-                            LiveRow(item: item, desk: desk, suggestion: true)
+                            LiveRow(item: item, desk: desk)
                         }
                     }
                 }
@@ -365,13 +374,10 @@ private struct SuggestionButtons: View {
 private struct LiveRow: View {
     let item: Item
     let desk: DeskSession
-    let suggestion: Bool
 
     var body: some View {
         if let editor = desk.editor, editor.itemID == item.id {
-            LiveAnswer(desk: desk, editor: editor, suggestion: suggestion)
-                .id(editor.id)
-                .disabled(desk.busy)
+            Label("Reviewing question", systemImage: "text.bubble")
         } else {
             Text(item.title)
             if item.canAnswer {
@@ -390,16 +396,30 @@ struct LiveAnswer: View {
     @State private var draft = ""
 
     var body: some View {
-        Text(editor.question.body).textSelection(.enabled)
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Question from " + editor.employee).font(.headline).lineLimit(2)
+            ScrollView {
+                Text(editor.question.body)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+            }
+            .frame(height: 180)
+            Divider()
+            controls
+        }
+    }
+
+    @ViewBuilder private var controls: some View {
         if let result = desk.result {
             if case .received = result {
                 Label("Answer sent", systemImage: "checkmark.circle")
             }
-            Text(result.description).textSelection(.enabled)
+            Text(result.description).lineLimit(3).textSelection(.enabled)
             if case .unconfirmed(let bytes) = result {
                 if let payload = try? JSONDecoder().decode([String: String].self, from: bytes),
                    let answer = payload["answer"] {
-                    Text(answer).textSelection(.enabled)
+                    ScrollView { Text(answer).textSelection(.enabled) }.frame(height: 60)
                 }
                 HStack {
                     Button("Retry identical answer") { Task { await desk.retry(editor) } }

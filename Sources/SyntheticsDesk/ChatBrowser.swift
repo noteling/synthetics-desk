@@ -45,7 +45,7 @@ struct ChatBrowser: View {
                     if let sent = desk.outgoing {
                         SubmissionView(desk: desk, sent: sent)
                     }
-                    if let target = desk.destination {
+                    if desk.editor == nil, let target = desk.destination {
                         AttachmentComposer(desk: desk, target: target, maximum: maximum)
                             .id(target)
                     }
@@ -161,13 +161,12 @@ private struct QuestionShelf: View {
         if desk.pinsUnavailable {
             Text("Inbox unavailable · Questions may be out of date").font(.caption)
         }
-        if !pins.isEmpty || desk.editor != nil {
+        if !pins.isEmpty {
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
                     Label("Needs you", systemImage: "pin.fill").font(.headline)
-                    if let editor = desk.editor {
-                        LiveAnswer(desk: desk, editor: editor, suggestion: false)
-                            .id(editor.id).disabled(desk.busy)
+                    if desk.editor != nil {
+                        Text("Reviewing question…")
                     } else {
                         ForEach(pins) { pin in
                             HStack {
@@ -191,7 +190,7 @@ private struct QuestionShelf: View {
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(12)
             }
-            .frame(height: desk.editor == nil ? 108 : 166)
+            .frame(height: 108)
             .background(.orange.opacity(0.13))
             Divider()
         }

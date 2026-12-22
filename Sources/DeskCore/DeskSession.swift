@@ -238,7 +238,8 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
 
     public struct Editor: Identifiable {
         public let id = UUID()
-        public let itemID: String
+        public let itemID, employee: String
+        public let suggestion: Bool
         public let question: Question
         fileprivate let key: QuestionPin.ID
         fileprivate let url: URL
@@ -255,8 +256,12 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     public func dismissRecovery() { recovery = nil }
 
     public func openPin(_ item: Item) async {
+        guard paired, !busy, editor == nil, recovery == nil else { return }
         guard let employee = chat?.employee,
-              pins(for: employee.id).contains(where: { $0.item == item }) else { return }
+              pins(for: employee.id).contains(where: { $0.item == item }) else {
+            message = "Question changed or unavailable. Try Refresh."
+            return
+        }
         await open(item)
     }
 
@@ -297,7 +302,9 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
                   !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
               }) else { return }
         message = nil
-        editor = Editor(itemID: item.id, question: question, key: .init(item), url: url)
+        editor = Editor(itemID: item.id, employee: item.employee,
+                        suggestion: inbox?.you_could.contains(item) == true,
+                        question: question, key: .init(item), url: url)
     }
 
     public func close() {
@@ -571,7 +578,7 @@ extension DeskSession {
     }
 
     public func edit(_ text: String, at target: Destination) {
-        guard target == destination else { return }
+        guard editor == nil, target == destination else { return }
         guard !text.utf8.elementsEqual(draft(at: target).utf8) else { return }
         drafts[target] = text.isEmpty ? nil : text
         guard !text.isEmpty, chatError == nil else { stopTyping(); return }
