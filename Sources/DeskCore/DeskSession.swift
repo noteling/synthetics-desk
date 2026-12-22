@@ -432,18 +432,19 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             }
             guard readID == id else { return }
             if updated.employee?.id != destination?.employee { stopTyping() }
-            if action == .start || action == .poll {
-                rosterRead = epoch == sidebarEpoch ? started : nil
-            }
             chat = updated
             dots.refresh(updated.employees.rows)
             if let outgoing, let employee = updated.employee,
                updated.timeline.contains(where: { outgoing.matches($0, employee: employee.id) }) {
                 holdNext(after: outgoing, thread: outgoing.thread)
             }
+            if action == .start || action == .poll {
+                rosterRead = epoch == sidebarEpoch ? started : nil
+            }
             chatError = nil
         } catch {
             guard readID == id else { return }
+            rosterRead = nil
             let failure = error as? ChatError ?? .unavailable
             if failure == .expired {
                 clear()
@@ -451,7 +452,6 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             } else {
                 stopTyping()
                 if action != .poll || failure != .unavailable { chat = nil; dots = ReplyDots() }
-                rosterRead = nil
                 chatError = failure
             }
         }
