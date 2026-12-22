@@ -98,3 +98,7 @@ extension PeerPin {
         return HistoryChild(executable: executable)
     }
 }
+
+extension PeerPin {
+    var configured: Bool { rule != nil }
+}

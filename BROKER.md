@@ -159,3 +159,15 @@ submitted, purge a client's display, or prevent fresh proofs. A blocked
 consumer delays other operations including logout. The anonymous endpoint
 test injects identity checks and a disposable software signer; it does not
 demonstrate launchd connectivity, installation or actual biometric proof.
+
+### Read service composition (offline)
+
+BrokerService takes immutable installed scope, Desk and consumer pins and
+the state directory. It requires distinct UIDs, paths and disjoint cdhash
+sets for Desk and consumer. The consumer runs as the service, not the
+owner. Before constructing the listener, check the Desk path, existing
+binding, and consumer. Reopen protected state for each binding lookup and
+validate the consumer before every spawn. This composition cannot enroll;
+absent binding fails closed. Role validation is fixture-tested separately
+from the filesystem and code validation. No launchd registration or installed
+end-to-end service is exercised by those tests.
