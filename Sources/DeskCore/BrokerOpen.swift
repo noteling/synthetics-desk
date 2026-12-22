@@ -1,15 +1,15 @@
 import Foundation
 import CryptoKit
 
-struct BrokerScope: Equatable {
-    struct Pair: Equatable {
+struct BrokerScope: Equatable, Codable {
+    struct Pair: Equatable, Codable {
         let home, employee: String
     }
     let installation, generation, owner: String
     let pairs: [Pair]
 }
 
-struct DeskBinding: Equatable {
+struct DeskBinding: Equatable, Codable {
     let scope: BrokerScope
     let publicKey, wrapped: Data
     let peer: Data // verified Desk cdhash

@@ -1,0 +1,86 @@
+import Testing
+import Foundation
+import CryptoKit
+@testable import DeskCore
+
+private let scope = BrokerScope(installation: "i", generation: "g", owner: "o",
+                                pairs: [.init(home: "h", employee: "e")])
+private let grant = SetupGrant(scope: scope, setupPeer: Data(repeating: 2, count: 20),
+                               deskPeer: Data(repeating: 3, count: 20), transaction: Data(repeating: 4, count: 32))
+private func binding(_ peer: Data = grant.deskPeer, blob: Data = Data([1])) -> DeskBinding {
+    DeskBinding(scope: scope, publicKey: P256.Signing.PrivateKey().publicKey.x963Representation,
+                wrapped: blob, peer: peer)
+}
+private func fixture(_ body: (Int32, URL) throws -> Void) throws {
+    let dir = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        .appendingPathComponent("store-" + UUID().uuidString)
+    try #require(mkdir(dir.path, 0o700) == 0)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    #expect(chmod(dir.path, 0o700) == 0)
+    let fd = open(dir.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+    try #require(fd >= 0)
+    defer { close(fd) }
+    try body(fd, dir.appendingPathComponent("binding"))
+}
+
+@Test func bindingStorePublish() throws {
+    try fixture { fd, path in
+        let b = binding()
+        let store = BindingStore(directory: fd) { grant }
+        #expect(store.load() == nil)
+        #expect(store.commitIfCurrent(grant, binding: b))
+        let fresh = BindingStore(directory: fd) { nil }
+        #expect(fresh.load() == b)
+        #expect(!BindingStore(directory: fd) { grant }.commitIfCurrent(grant, binding: binding()))
+        #expect(store.load() == b)
+        try #require(chmod(path.path, 0o644) == 0)
+        #expect(store.load() == nil)
+        #expect(chmod(path.path, 0o600) == 0)
+        let other = path.path + "-other"
+        #expect(link(path.path, other) == 0)
+        #expect(store.load() == nil)
+        #expect(unlink(path.path) == 0)
+        #expect(symlink(other, path.path) == 0)
+        #expect(store.load() == nil)
+        #expect(!store.commitIfCurrent(grant, binding: b))
+    }
+}
+
+@Test func bindingStoreReject() throws {
+    try fixture { fd, path in
+        let b = binding()
+        let changed = SetupGrant(scope: scope, setupPeer: grant.setupPeer,
+                                 deskPeer: grant.deskPeer, transaction: Data(repeating: 5, count: 32))
+        let store = BindingStore(directory: fd) { grant }
+        #expect(!store.commitIfCurrent(changed, binding: b))
+        #expect(!store.commitIfCurrent(grant, binding: binding(grant.setupPeer)))
+        #expect(!store.commitIfCurrent(grant, binding: binding(blob: Data())))
+        #expect(!store.commitIfCurrent(grant, binding: binding(blob: Data(count: 1048576))))
+        #expect(!BindingStore(directory: fd) { nil }.commitIfCurrent(grant, binding: b))
+        #expect(fchmod(fd, 0o755) == 0)
+        #expect(!store.commitIfCurrent(grant, binding: b))
+        #expect(fchmod(fd, 0o700) == 0)
+        #expect(!FileManager.default.fileExists(atPath: path.path))
+        #expect(store.commitIfCurrent(grant, binding: b))
+        #expect(fchmod(fd, 0o755) == 0)
+        #expect(store.load() == nil)
+        #expect(fchmod(fd, 0o700) == 0)
+        #expect(store.load() == b)
+    }
+}
+
+@Test func bindingStoreExact() throws {
+    try fixture { fd, path in
+        let b = binding()
+        let store = BindingStore(directory: fd) { grant }
+        let other = BrokerScope(installation: "i", generation: "old", owner: "o", pairs: scope.pairs)
+        #expect(!store.commitIfCurrent(grant, binding: DeskBinding(scope: other, publicKey: b.publicKey,
+                                                                   wrapped: b.wrapped, peer: b.peer)))
+        try #require(store.commitIfCurrent(grant, binding: b))
+        let file = try FileHandle(forWritingTo: path)
+        defer { try? file.close() }
+        try file.seekToEnd()
+        try file.write(contentsOf: Data([32]))
+        #expect(store.load() == nil)
+    }
+}
