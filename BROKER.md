@@ -196,3 +196,14 @@ reply. No alternate address or command-line override. This executable has
 no setup endpoint. The bootstrap fixture injects the startup callback;
 it does not open a Mach service or exercise launchd. Do not install or
 launch it as part of the existing Desk build.
+
+### Client challenge gate (offline)
+
+Before calling TouchSigner.open, verify the original reply's broker pin
+and require Challenge.matches with the independently provisioned scope
+and actual local Desk slice. Check domain, nonce width, exact Desk/key
+and ordered length-prefixed scope bytes. Only the broker knows whether
+a nonce is pending; the client cannot prove freshness from these bytes.
+TouchSigner checks restored public key against the supplied key. Do
+not sign enrollment challenges on this connection. This gate alone does
+not verify the peer, implement transport or enable a UI.
