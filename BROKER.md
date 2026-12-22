@@ -1,4 +1,4 @@
-# Protected Desk A / read-only contract 1 (proposal, not enabled)
+# Protected Desk A / read-only contract 1 (agreed wire, not enabled)
 
 Separate protected distribution. No HTTP, cookies, persistent sessions, legacy
 fallback, writes, answers, actions, imports from homes or delivery side effects.
@@ -15,8 +15,9 @@ message identity on both sides before disclosure. No PID lookup, debug builds,
 employee-controlled configuration or Python interpreter as service identity.
 
 Installer independently provisions broker and protected consumer with matching
-installation, generation (fresh on every policy change), owner, and unique
-(home, employee) pairs. IDs are nonempty opaque ASCII strings, max 256 bytes;
+installation, generation (fresh on every policy change), owner, and (home, employee)
+pairs with homes and employees each unique. IDs are nonempty printable
+ASCII strings (0x20–0x7e), max 256 bytes;
 home is a stable ID, never a path. Explicit owner if ambiguous. Stop all old
 writers, quarantine/drain pending effects, revoke legacy access, retire previous
 pins and invalidate sessions before cutover. No hot policy editing. Missing,
@@ -36,14 +37,16 @@ verification. Revalidate scope and peer on every operation and before returning
 data. Error, interruption, logout-all, restart or expiry ends authority; no
 reconnection by handle. Never log proof material, identifiers or content.
 
-## Broker ↔ protected engine consumer (proposed boundary for Linden)
+## Broker ↔ protected engine consumer (wire v1)
 
-One private inherited socketpair to an independently installed immutable
+One private inherited AF_UNIX SOCK_STREAM socketpair (child fd 3) to an independently installed immutable
 consumer child of the service, never a user endpoint. No descriptor inheritance
 by other processes, user environment, mutable code or home DB access. One
-request at a time. One frame each way: uint32 big-endian byte count (1…1048576)
+child per read, one request at a time. One frame each way: uint32 big-endian byte count (1…1048576)
 then strict UTF-8 JSON object, exact keys/types, no duplicates or trailing
-data. Close on error or 5 s elapsed; no automatic retry. No credential crosses.
+data. Each sender must shutdown(write) after the frame; require EOF both
+ways and clean child exit before display, all within one continuous 5 s
+deadline from before spawn. Close on error or timeout; no automatic retry. No credential crosses.
 Example request (all fields strings):
 
     {"v":"1","op":"history","request":"00000000-0000-4000-8000-000000000001","installation":"mac1","generation":"g1","owner":"o","home":"h","employee":"e"}
@@ -51,10 +54,11 @@ Example request (all fields strings):
 Reply echoes every field exactly plus either "status":"denied" alone or
 "status":"ok" and "rows": an array of at most 100 objects with exactly
 "direction" ("owner" or "employee") and "text" (plain string), oldest first
-within latest page. Request is a fresh lowercase canonical UUID per read.
+within the newest contiguous suffix fitting the frame and row limit. Deny
+if even the newest row cannot fit. Request is a fresh lowercase canonical UUID per read.
 Broker derives scope from its current binding, never caller-provided owner or
 path. Consumer independently checks current protected ownership and exact
 assignment and serves only an isolated scoped projection; unavailable or
 unverifiable source means denied, never an empty success. No trusted effects,
-markup, attachments, cursors or implicit read receipts. Projection population
+markup, attachments, cursors or implicit read receipts. Projection population, freshness, revocation
 and access isolation require separate review; no shared writable authority.
