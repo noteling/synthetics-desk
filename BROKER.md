@@ -184,3 +184,15 @@ Scope has generation, installation, owner and pairs (ordered array of
 employee/home objects, same order for enrollment). Do not generate from
 user input, a binding, or consumer responses. Provision the opposite service
 pin independently for clients. Policy loading alone does not authorize setup.
+
+### DeskReadBroker executable (not installed)
+
+System launchd MachServices key **com.synthetics.desk.read.v1**. Supply
+argv[0] only. Fixed policy **/Library/Synthetics/Desk/broker.json**.
+Use the dedicated service UID and the process assumptions above. A client
+must target the system namespace (XPC_CONNECTION_MACH_SERVICE_PRIVILEGED),
+arm the broker requirement before activation and verify every original
+reply. No alternate address or command-line override. This executable has
+no setup endpoint. The bootstrap fixture injects the startup callback;
+it does not open a Mach service or exercise launchd. Do not install or
+launch it as part of the existing Desk build.
