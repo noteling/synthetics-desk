@@ -54,7 +54,18 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         }
     }
     private var batchTarget: Destination?
-    private var queued = [(text: String, file: DraftFile?)]()
+    private var queued = [ChatSubmission]()
+    private var accepted = [LocalBubble]()
+
+    public func localBubbles(for employee: String) -> [LocalBubble] {
+        guard employee == destination?.employee else { return [] }
+        var rows = accepted.filter { $0.employee == employee }
+        if let outgoing, outgoing.employee == employee, outgoing.state == .pending {
+            rows.append(LocalBubble(outgoing))
+        }
+        rows += queued.filter { $0.employee == employee }.map { LocalBubble($0, queued: true) }
+        return rows
+    }
     private var files = [Destination: DraftFile]()
     public var queuedCount: Int { queued.count }
     private var drafts = [Destination: String]()
@@ -408,6 +419,12 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             }
             guard readID == id else { return }
             if updated.employee?.id != destination?.employee { stopTyping() }
+            // A stale poll is not an echo. Keep accepted previews until
+            // their human rows arrive or we leave this conversation.
+            let echoed = Set(updated.timeline.filter { $0.direction == .human }.map(\.id))
+            accepted.removeAll { row in
+                row.employee != updated.employee?.id || row.acceptedID.map(echoed.contains) == true
+            }
             chat = updated
             dots.refresh(updated.employees.rows)
             if let outgoing, let employee = updated.employee,
@@ -423,7 +440,11 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
                 message = failure.description
             } else {
                 stopTyping()
-                if action != .poll || failure != .unavailable { chat = nil; dots = ReplyDots() }
+                if action != .poll || failure != .unavailable {
+                    chat = nil
+                    accepted.removeAll()
+                    dots = ReplyDots()
+                }
                 chatError = failure
             }
         }
@@ -451,6 +472,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         dots = ReplyDots()
         files.removeAll()
         drafts.removeAll()
+        accepted.removeAll()
         queued.removeAll()
         batchTarget = nil
         outgoing = nil
@@ -482,13 +504,14 @@ extension DeskSession {
     private func holdNext(after sent: ChatSubmission, thread: String?) {
         outgoing = nil
         guard !queued.isEmpty else { return }
-        outgoing = dequeue(employee: sent.employee, thread: thread)
+        outgoing = dequeue(thread: thread)
         outgoing?.state = .held
     }
 
-    private func dequeue(employee: String, thread: String?) -> ChatSubmission {
-        let item = queued.removeFirst()
-        return ChatSubmission(employee: employee, thread: thread, text: item.text, file: item.file)
+    private func dequeue(thread: String?) -> ChatSubmission {
+        var item = queued.removeFirst()
+        item.thread = thread
+        return item
     }
 
     public func retryChat() async {
@@ -629,7 +652,7 @@ extension DeskSession {
         stopTyping()
         drafts[target] = nil
         if busy {
-            queued.append((text, file))
+            queued.append(ChatSubmission(employee: target.employee, thread: nil, text: text, file: file))
             return
         }
         await drain(ChatSubmission(employee: target.employee, thread: nil, text: text, file: file))
@@ -653,14 +676,15 @@ extension DeskSession {
         var next = first
         while true {
             await transmit(next, retry: next.state == .unconfirmed)
-            guard case .accepted(let thread, _) = outgoing?.state else {
+            guard case .accepted(let thread, let id) = outgoing?.state else {
                 if paired { await readChat(.poll) }
                 return
             }
+            accepted.append(LocalBubble(next, acceptedID: id))
             outgoing = nil
             if queued.isEmpty { await readChat(.poll) }
             guard paired, !queued.isEmpty else { return }
-            next = dequeue(employee: first.employee, thread: thread)
+            next = dequeue(thread: thread)
         }
     }
 }
