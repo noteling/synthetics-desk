@@ -314,9 +314,16 @@ is a record identifier, never authority.
 
 A positive prompt starts retirement, not enrollment. Persist the transaction
 exclusively in protected installer state and sync off queue. Return only
-to that same ticket on the original queue; any error or uncertainty is
-synced=false. Only one successful finish may hand off immediately to the
+to that same ticket on the original queue; pass nil on error or uncertainty.
+RetirementRecord.persist takes a copied transaction and a borrowed, independently
+pinned installer directory FD (trusted installer UID, private 0700, ACL-free).
+It exclusively creates an empty marker named by transaction digest, syncs the
+file and directory, and returns an in-memory receipt for that transaction only.
+A failed sync leaves the marker in place. Use the default sync in integration;
+the override is for fault injection. Do not read markers as authority.
+Only one successful finish may hand off immediately to the
 worker bootstrap phase on that queue. Transfer cancellation tracking and
 the original deadline with that transition. Never reconstruct from disk.
-No prompt, durable installer store, worker bootstrap, IPC or activation is
-implemented by this state machine.
+Scratch-tested only. Still requires trusted installer launch and path acquisition,
+power-loss durability and rollback review, and a separate publication decision
+record for reconciliation. No real prompt, worker bootstrap, IPC or activation.
