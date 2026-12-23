@@ -10,7 +10,7 @@ final class InstallDecision {
     let setupPeer, deskPeer, transaction: Data
     let deadline: Instant
     private let now: () -> Instant
-    private enum State { case pending, retiring, bootstrapping, confirmed, closed }
+    private enum State { case pending, retiring, bootstrapping, bound, confirmed, recording, closed }
     private var state = State.pending
 
     init?(connection: AnyObject, service: BrokerService, setupPeer: Data, deskPeer: Data,
@@ -58,24 +58,85 @@ final class InstallDecision {
     final class Bootstrap {
         private let owner: InstallDecision
         fileprivate init(_ owner: InstallDecision) { self.owner = owner }
-        var deadline: Instant { owner.deadline }
-        var transaction: Data { owner.transaction }
-        var scope: BrokerScope { owner.service.scope }
-        var setupPeer: Data { owner.setupPeer }
-        var deskPeer: Data { owner.deskPeer }
+        private var worker: AnyObject?
+        private var slice: Data?
+
+        struct Fields {
+            let deadline: Instant
+            let transaction: Data
+            let scope: BrokerScope
+            let setupPeer, deskPeer: Data
+        }
+
+        /// Only on the independently provisioned private channel, after
+        /// adapter verification of the worker hello (not first inbound).
+        func bindWorker(_ connection: AnyObject, verified: Data?) -> Fields? {
+            guard owner.state == .bootstrapping, connection !== owner.connection,
+                  let verified, verified.count == 20, verified != owner.setupPeer,
+                  !owner.service.desk.hashes.contains(verified),
+                  !owner.service.consumer.hashes.contains(verified),
+                  owner.now() < owner.deadline else { owner.cancel(); return nil }
+            worker = connection
+            slice = verified
+            owner.state = .bound
+            return Fields(deadline: owner.deadline, transaction: owner.transaction,
+                          scope: owner.service.scope, setupPeer: owner.setupPeer, deskPeer: owner.deskPeer)
+        }
 
         /// Forward only to this transaction's pinned worker, which alone
         /// can check the nonce. verified is from the original dictionary.
         func echo(_ connection: AnyObject, verified: Data?, nonce: Data) -> Data? {
-            guard owner.state == .bootstrapping, connection === owner.connection,
-                  verified == setupPeer, nonce.count == 32,
-                  owner.now() < deadline else { owner.cancel(); return nil }
+            guard owner.state == .bound, connection === owner.connection,
+                  verified == owner.setupPeer, nonce.count == 32,
+                  owner.now() < owner.deadline else { owner.cancel(); return nil }
             owner.state = .confirmed
             return nonce
         }
 
         /// Local echo accepted and still live. NOT publication approval.
-        var confirmed: Bool { owner.state == .confirmed && owner.now() < deadline }
+        var confirmed: Bool { owner.state == .confirmed && owner.now() < owner.deadline }
+
+        /// Reverify the request dictionary. Worker independently checked
+        /// the proof and staged this key; the installer never sees a wrapper.
+        func prepare(_ connection: AnyObject, verified: Data?, grant: SetupGrant,
+                     publicKey: Data) -> Publication? {
+            let expected = SetupGrant(scope: owner.service.scope, setupPeer: owner.setupPeer,
+                                      deskPeer: owner.deskPeer, transaction: owner.transaction)
+            guard owner.state == .confirmed, connection === worker, let slice, verified == slice,
+                  grant.scope.valid, grant == expected, publicKey.count == 65,
+                  let key = try? P256.Signing.PublicKey(x963Representation: publicKey),
+                  key.x963Representation == publicKey,
+                  owner.now() < owner.deadline else { owner.cancel(); return nil }
+            owner.state = .recording
+            return Publication(owner, connection, PublicationIntent(expected, slice, publicKey))
+        }
+    }
+
+    final class Publication {
+        private let owner: InstallDecision
+        private let worker: AnyObject
+        let intent: PublicationIntent
+
+        fileprivate init(_ owner: InstallDecision, _ worker: AnyObject, _ intent: PublicationIntent) {
+            self.owner = owner
+            self.worker = worker
+            self.intent = intent
+        }
+
+        struct Approval {
+            let channel: AnyObject
+            let grant: SetupGrant
+            let publicKey: Data
+        }
+
+        /// Original serial queue. Submit immediately on channel in this
+        /// turn. No retries; even a lost response may mean publication.
+        func finish(_ receipt: PublicationIntent.Receipt?) -> Approval? {
+            defer { owner.cancel() }
+            guard owner.state == .recording, receipt?.intent == intent,
+                  owner.now() < owner.deadline else { return nil }
+            return Approval(channel: worker, grant: intent.grant, publicKey: intent.publicKey)
+        }
     }
 }
 
@@ -88,16 +149,61 @@ struct RetirementRecord: Sendable {
 
     static func persist(_ transaction: Data, in directory: Int32,
                         sync: (Int32) -> Bool = { fsync($0) == 0 }) -> Self? {
-        var s = stat()
-        guard transaction.count == 32, fstat(directory, &s) == 0,
-              InstallPath.allowed(s.st_mode, s.st_uid, s.st_nlink, .state, root: 0, service: geteuid()),
-              InstallPath.noExtendedACL(directory) else { return nil }
-        let name = "retired-" + SHA256.hash(data: transaction).map { String(format: "%02x", $0) }.joined()
-        let fd = openat(directory, name, O_WRONLY | O_CLOEXEC | O_NOFOLLOW | O_EXCL | O_CREAT, 0o600)
-        guard fd >= 0 else { return nil }
-        // Never unlink on failure: even an uncertain retirement is spent.
-        let complete = sync(fd) && sync(directory)
-        guard close(fd) == 0, complete else { return nil }
+        guard transaction.count == 32,
+              record("retired-", transaction, Data(), directory, sync) else { return nil }
         return Self(transaction)
     }
+}
+
+/// Possible publication only. Never replay from disk or infer success.
+/// Pass just this immutable value to the installer IO queue.
+struct PublicationIntent: Encodable, Equatable, Sendable {
+    private let version = 1
+    private let scope: BrokerScope
+    private let transaction, setupPeer, deskPeer, workerPeer: Data
+    fileprivate let publicKey: Data
+
+    fileprivate init(_ grant: SetupGrant, _ worker: Data, _ key: Data) {
+        scope = grant.scope
+        transaction = grant.transaction
+        setupPeer = grant.setupPeer
+        deskPeer = grant.deskPeer
+        workerPeer = worker
+        publicKey = key
+    }
+
+    fileprivate var grant: SetupGrant {
+        SetupGrant(scope: scope, setupPeer: setupPeer, deskPeer: deskPeer, transaction: transaction)
+    }
+
+    struct Receipt: Sendable {
+        fileprivate let intent: PublicationIntent
+    }
+
+    var name: String { recordName("intent-", transaction) }
+
+    func persist(in directory: Int32, sync: (Int32) -> Bool = { fsync($0) == 0 }) -> Receipt? {
+        guard let data = try? JSONEncoder().encode(self),
+              record("intent-", transaction, data, directory, sync) else { return nil }
+        return Receipt(intent: self)
+    }
+}
+
+private func recordName(_ prefix: String, _ transaction: Data) -> String {
+    prefix + SHA256.hash(data: transaction).map { String(format: "%02x", $0) }.joined()
+}
+
+private func record(_ prefix: String, _ transaction: Data, _ data: Data, _ directory: Int32,
+                    _ sync: (Int32) -> Bool) -> Bool {
+    var s = stat()
+    guard fstat(directory, &s) == 0,
+          InstallPath.allowed(s.st_mode, s.st_uid, s.st_nlink, .state, root: 0, service: geteuid()),
+          InstallPath.noExtendedACL(directory) else { return false }
+    let fd = openat(directory, recordName(prefix, transaction),
+                    O_WRONLY | O_CLOEXEC | O_NOFOLLOW | O_EXCL | O_CREAT, 0o600)
+    guard fd >= 0 else { return false }
+    // Never unlink on failure: even partial or uncertain records are spent.
+    let written = data.isEmpty || data.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) == $0.count }
+    let complete = written && sync(fd) && sync(directory)
+    return close(fd) == 0 && complete
 }

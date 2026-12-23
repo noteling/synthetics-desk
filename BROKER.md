@@ -368,14 +368,18 @@ Only one successful finish may hand off immediately to the
 worker bootstrap phase on that queue. Transfer cancellation tracking and
 the original deadline with that transition. Never reconstruct from disk.
 Scratch-tested only. Still requires trusted installer launch and path acquisition,
-power-loss durability and rollback review, and a separate publication decision
-record for reconciliation. No real prompt, worker bootstrap, IPC or activation.
+power-loss durability and rollback review, and reconciliation of possible
+publication (below). No real prompt, worker bootstrap, IPC or activation.
 
 ### Installer side of worker binding (offline)
 
 Retain the original pinned setup connection object in InstallDecision.
-On successful retirement, use the returned Bootstrap immediately to
-initialize one dedicated worker with its immutable fields, including the
+On successful retirement, bind the returned Bootstrap to one independently
+provisioned private worker channel. Arm its separate worker pin before
+activation. Call bindWorker only with that original connection and the
+actual slice verified on its incoming hello. Never select the first caller;
+a matching executable alone cannot prove the instance. Send the returned
+immutable fields only to that worker in the same turn, including the
 unchanged deadline (not a fresh timeout). Keep the object installer-local,
 on the same serial queue. Tie both connections and cancellation to that
 same decision until teardown. On invalidation, timeout or malformed input,
@@ -389,4 +393,27 @@ the nonce against its own provisional setup connection. A nil result burns
 the attempt. confirmed means only that the installer accepted the echo and
 has not observed cancellation or expiry; it establishes neither worker
 acceptance nor final permission to publish. No IPC, launch, installer
-identity policy, publication record or activation here.
+identity provisioning or activation here.
+
+### Installer publication intent (offline)
+
+After echo, reverify the original incoming worker request, then call
+Bootstrap.prepare with the original channel, actual slice, exact grant and
+canonical public key. Independent worker proof and staging checks remain
+mandatory. Never send wrapped key material to the installer.
+
+Pass only Publication.intent to IO. Use persist in the same pinned installer
+directory as retirement (default sync only). The exclusive intent file is
+versioned JSON of the transaction, scope, setup/Desk/worker slices and public
+key. Never remove partial files or reconstruct receipts. A successful sync
+of file and directory precedes any positive reply; it does not prove crash
+durability. Return the in-memory receipt or nil to Publication.finish on
+the original serial queue. Keep cancellation handling active during IO.
+Submit an affirmative result immediately on its returned channel without
+suspension or reentry. Any failure requires fencing; independently invalidate
+the worker, since installer cancellation cannot recall a submitted reply.
+
+Intent means publication is possible, not that it happened. Even a lost
+reply or a reported failure may leave a binding. Fence and drain the worker
+and reconcile protected state before any further action. No retry, replay,
+automatic activation, recovery reader or cross-UID transport here.
