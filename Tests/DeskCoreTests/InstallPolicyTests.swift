@@ -44,7 +44,7 @@ private func plan(_ state: String = "/state", uid: uid_t = 500) -> BrokerService
     let desk = Data(repeating: 1, count: 20)
     let setup = Data(repeating: 3, count: 20)
     func make(_ s: BrokerService, _ a: Data, _ b: Data) -> InstallDecision? {
-        InstallDecision(service: s, setupPeer: a, deskPeer: b, deadline: .now + .seconds(60))
+        InstallDecision(connection: NSObject(), service: s, setupPeer: a, deskPeer: b, deadline: .now + .seconds(60))
     }
     #expect(make(plan("/desk"), setup, desk) == nil)
     #expect(make(plan(), Data(), desk) == nil)
@@ -79,7 +79,7 @@ private func order(_ fd: Int32) throws {
     let end = ContinuousClock.now + .seconds(60)
     var clock = end - .seconds(1)
     func fresh() throws -> InstallDecision {
-        try #require(InstallDecision(service: plan(), setupPeer: Data(repeating: 3, count: 20),
+        try #require(InstallDecision(connection: NSObject(), service: plan(), setupPeer: Data(repeating: 3, count: 20),
                                      deskPeer: Data(repeating: 1, count: 20),
                                      deadline: end, now: { clock }))
     }
@@ -99,14 +99,14 @@ private func order(_ fd: Int32) throws {
             if fault == "duplicate" { #expect(d.respond(approved: true) == nil) }
             if fault == "lost" { d.cancel() }
             if fault == "late" { clock = end }
-            #expect(ticket.finish(fault == "sync" ? nil : fault == "crossed" ? crossed : record) == (fault == "ok"))
-            #expect(!ticket.finish(record))
+            #expect((ticket.finish(fault == "sync" ? nil : fault == "crossed" ? crossed : record) != nil) == (fault == "ok"))
+            #expect(ticket.finish(record) == nil)
         }
         clock = end - .seconds(1)
         #expect(d.respond(approved: true) == nil)
     }
     let proof = try #require(RetirementRecord.persist(other.transaction, in: fd))
-    #expect(other.respond(approved: true)?.finish(proof) == true)
+    #expect(other.respond(approved: true)?.finish(proof) != nil)
 }
 
 @Test func retirementStorage() throws {
@@ -134,5 +134,44 @@ private func order(_ fd: Int32) throws {
         #expect(RetirementRecord.persist(tx, in: fd) != nil)
         #expect(RetirementRecord.persist(tx, in: fd) == nil)
         #expect(try names().count == 3)
+    }
+}
+
+@Test func retirementHandoff() throws {
+    try retirementFixture { fd, _ in
+        let end = ContinuousClock.now + .seconds(60)
+        let setup = Data(repeating: 3, count: 20)
+        let desk = Data(repeating: 1, count: 20)
+        let nonce = Data(repeating: 4, count: 32)
+        for fault in ["cancel", "late", "other", "hash", "size", "repeat", "timeout", "disconnect", "ok"] {
+            var clock = end - .seconds(1)
+            let connection = NSObject()
+            let decision = try #require(InstallDecision(connection: connection, service: plan(),
+                setupPeer: setup, deskPeer: desk, deadline: end, now: { clock }))
+            let ticket = try #require(decision.respond(approved: true))
+            let record = try #require(RetirementRecord.persist(ticket.transaction, in: fd))
+            let worker = try #require(ticket.finish(record))
+            #expect(worker.deadline == end)
+            #expect(worker.transaction == ticket.transaction)
+            #expect(worker.setupPeer == setup && worker.deskPeer == desk)
+            #expect(worker.scope == plan().scope)
+            #expect(!worker.confirmed)
+            if fault == "cancel" { decision.cancel() }
+            if fault == "late" { clock = end }
+            let echo = worker.echo(fault == "other" ? NSObject() : connection,
+                                   verified: fault == "hash" ? desk : setup,
+                                   nonce: fault == "size" ? Data() : nonce)
+            let valid = ["repeat", "timeout", "disconnect", "ok"].contains(fault)
+            #expect(echo == (valid ? nonce : nil))
+            #expect(worker.confirmed == valid)
+            if !valid || fault == "repeat" {
+                #expect(worker.echo(connection, verified: setup, nonce: nonce) == nil)
+            }
+            if fault == "timeout" { clock = end }
+            if fault == "disconnect" { decision.cancel() }
+            #expect(worker.confirmed == (fault == "ok"))
+            #expect(ticket.finish(record) == nil)
+            #expect(!worker.confirmed)
+        }
     }
 }
