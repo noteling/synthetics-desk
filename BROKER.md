@@ -259,3 +259,14 @@ acknowledges the operation, not continued session validity. Remote revocation
 cannot recall submitted data. Local clearing runs on the main actor on
 observed termination or expiry; not instant during suspension, nor evidence
 that the broker detects an idle policy change.
+
+### DeskHistoryConsumer (offline, denied only)
+
+Build separately with `swift build -c release --product DeskHistoryConsumer`.
+The child shares only HistoryTransport (frame handling and JSON string scanner)
+with the broker. It reads one request on fd 3, requires EOF, rejects malformed
+input without a reply and returns an exact denial for valid requests. Its local
+watchdog does not extend the broker deadline. No assignment loader, protected
+writer or projection is connected; no history can be served. No broker launch
+configuration, signing or installation is supplied by this build. Never install
+a development build or substitute ConsumerFixture for a pinned executable.
