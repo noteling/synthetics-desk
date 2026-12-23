@@ -227,3 +227,16 @@ the directory, staged file and opened binding. This assumes a single
 serialized service writer, no rollback or marker deletion, and local
 filesystem support. It is not proof of power-loss durability or a
 substitute for installer retirement. No installer handoff is wired yet.
+
+### Read client transport (offline)
+
+ClientChannel.connect requires an independently installed broker pin.
+System namespace only. Verify every original reply and keep the same
+broker slice. Terminate on any unsolicited event, overlap, malformed
+reply, cancellation or timeout. No retry. A reply cannot establish
+continued authorization: the session must observe ended, clear display
+and discard late work, including during signing. Deadlines reject late
+results but do not preempt synchronous Security calls. The anonymous
+endpoint tests inject verification, not a live system service. This
+transport does not select policy, enforce operation order, sign or
+connect from the running app.
