@@ -19,6 +19,10 @@ enum InstallPath {
         guard fstat(fd, &s) == 0,
               allowed(s.st_mode, s.st_uid, s.st_nlink, kind, root: root, service: service)
         else { return false }
+        return noExtendedACL(fd)
+    }
+
+    static func noExtendedACL(_ fd: Int32) -> Bool {
         if let acl = acl_get_fd_np(fd, ACL_TYPE_EXTENDED) {
             acl_free(UnsafeMutableRawPointer(acl))
             return false

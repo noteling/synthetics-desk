@@ -196,3 +196,66 @@ reply. No alternate address or command-line override. This executable has
 no setup endpoint. The bootstrap fixture injects the startup callback;
 it does not open a Mach service or exercise launchd. Do not install or
 launch it as part of the existing Desk build.
+
+### Client challenge gate (offline)
+
+Before calling TouchSigner.open, verify the original reply's broker pin
+and require Challenge.matches with the independently provisioned scope
+and actual local Desk slice. Check domain, nonce width, exact Desk/key
+and ordered length-prefixed scope bytes. Only the broker knows whether
+a nonce is pending; the client cannot prove freshness from these bytes.
+TouchSigner checks restored public key against the supplied key. Do
+not sign enrollment challenges on this connection. This gate alone does
+not verify the peer, implement transport or enable a UI.
+
+### Setup retirement (offline; installer still required)
+
+The installer must irrevocably spend the specific admin authorization
+before releasing one connection-bound SetupGrant. Use a fresh random
+32-byte transaction per decision. Never restore grants after restart,
+reissue on timeout or allow another connection to claim the transaction.
+Cancellation before the final serialized grant/deadline check prevents
+publication; after that decision treat a missing receipt as inconclusive.
+Reconcile protected state rather than automatically retrying.
+
+BindingStore adds a second barrier in the protected directory. After
+validation and before staging, create an exclusive spent marker named
+by transaction digest, sync file and directory, and retain it even on
+failure. A newly constructed store cannot publish using that transaction
+again. Recheck authorization after staging. Require no extended ACL on
+the directory, staged file and opened binding. This assumes a single
+serialized service writer, no rollback or marker deletion, and local
+filesystem support. It is not proof of power-loss durability or a
+substitute for installer retirement. No installer handoff is wired yet.
+
+### Read client transport (offline)
+
+ClientChannel.connect requires an independently installed broker pin.
+System namespace only. Verify every original reply and keep the same
+broker slice. Terminate on any unsolicited event, overlap, malformed
+reply, cancellation or timeout. No retry. A reply cannot establish
+continued authorization: the session must observe ended, clear display
+and discard late work, including during signing. Deadlines reject late
+results but do not preempt synchronous Security calls. The anonymous
+endpoint tests inject verification, not a live system service. This
+transport does not select policy, enforce operation order, sign or
+connect from the running app.
+
+### Read session (offline)
+
+ReadClient.connect takes the independently authorized local scope, actual
+Desk slice hash and installed broker pin. It is internal, not wired to
+launch. The caller still needs trusted policy loading, local code identity,
+lifecycle stops and a reviewed read-only display. Never copy rows to a
+persistent model. Clear on close and before each operation. A missing page
+is not an empty history. No overlap, automatic reconnect or fallback.
+
+One opening attempt: match challenge before signing, recheck after every
+await, allow at most 60 continuous seconds through local signing and start
+the 12-hour local display cap before sending proof. Broker independently
+enforces its deadlines. Local stop does not dismiss an in-progress system
+prompt. Late proof and history are discarded. A verified logout receipt
+acknowledges the operation, not continued session validity. Remote revocation
+cannot recall submitted data. Local clearing runs on the main actor on
+observed termination or expiry; not instant during suspension, nor evidence
+that the broker detects an idle policy change.

@@ -102,3 +102,53 @@ private func fixture(_ body: (Int32, URL) throws -> Void) throws {
         #expect(try FileManager.default.contentsOfDirectory(atPath: path.deletingLastPathComponent().path).isEmpty)
     }
 }
+
+@Test func bindingStoreACL() throws {
+    try fixture { fd, path in
+        let store = BindingStore(directory: fd) { grant }
+        try #require(store.commitIfCurrent(grant, binding: binding(), unexpired: { true }))
+        try #require(store.load() != nil)
+        // Add a restrictive ACE to the disposable file only, preserving 0600.
+        let chmod = Process()
+        chmod.executableURL = URL(fileURLWithPath: "/bin/chmod")
+        chmod.arguments = ["+a", "everyone deny execute", path.path]
+        try chmod.run()
+        chmod.waitUntilExit()
+        try #require(chmod.terminationStatus == 0)
+        var st = stat()
+        try #require(stat(path.path, &st) == 0 && st.st_mode == S_IFREG | 0o600)
+        #expect(store.load() == nil)
+    }
+}
+
+@Test func bindingStoreSpent() throws {
+    try fixture { fd, path in
+        let b = binding()
+        let store = BindingStore(directory: fd) { grant }
+        // An existing target prevents publication after the authorization decision.
+        try Data().write(to: path)
+        #expect(!store.commitIfCurrent(grant, binding: b, unexpired: { true }))
+        try FileManager.default.removeItem(at: path)
+        let restarted = BindingStore(directory: fd) { grant }
+        #expect(!restarted.commitIfCurrent(grant, binding: b, unexpired: { true }))
+        #expect(restarted.load() == nil)
+        let next = SetupGrant(scope: scope, setupPeer: grant.setupPeer,
+                              deskPeer: grant.deskPeer, transaction: Data(repeating: 7, count: 32))
+        #expect(BindingStore(directory: fd) { next }.commitIfCurrent(next, binding: b, unexpired: { true }))
+    }
+}
+
+@Test func bindingStoreRevokedDuringCommit() throws {
+    try fixture { fd, _ in
+        var live = true
+        let store = BindingStore(directory: fd) {
+            defer { live = false }
+            return live ? grant : nil
+        }
+        let b = binding()
+        #expect(!store.commitIfCurrent(grant, binding: b, unexpired: { true }))
+        #expect(store.load() == nil)
+        let restarted = BindingStore(directory: fd) { grant }
+        #expect(!restarted.commitIfCurrent(grant, binding: b, unexpired: { true }))
+    }
+}
