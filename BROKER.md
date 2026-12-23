@@ -214,9 +214,18 @@ The installer must irrevocably spend the specific admin authorization
 before releasing one connection-bound SetupGrant. Use a fresh random
 32-byte transaction per decision. Never restore grants after restart,
 reissue on timeout or allow another connection to claim the transaction.
-Cancellation before the final serialized grant/deadline check prevents
-publication; after that decision treat a missing receipt as inconclusive.
-Reconcile protected state rather than automatically retrying.
+After successful staging and close, BindingStore asks once for permission
+to publish that exact grant and public key. Order cancellation and approval
+on the installer queue. Cancellation first prevents approval; approval first
+is irreversible but does not guarantee publication. The worker still checks
+its live grant and deadline before exclusive rename. Missing reply or receipt
+means unknown: fence the worker and reconcile protected state, never retry.
+
+This synchronous callback is for offline decisions only. Before adding IPC,
+split staging from one-shot resume on the worker queue; never block peer
+invalidation on the reply. Retain the spent marker and both original deadlines
+(installer transaction and enrollment challenge) through suspension. The
+read-only broker explicitly denies publication.
 
 BindingStore adds a second barrier in the protected directory. After
 validation and before staging, create an exclusive spent marker named
