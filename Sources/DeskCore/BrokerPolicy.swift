@@ -1,4 +1,5 @@
 import Foundation
+import HistoryTransport
 
 /// Independent installer input. Never infer policy from a persisted binding.
 private struct PinRecord: Codable {
@@ -43,5 +44,41 @@ struct BrokerPolicy: Codable {
         guard bytes.withUnsafeMutableBytes({ read(fd, $0.baseAddress, $0.count) }) == s.st_size
         else { return nil }
         return decode(bytes, real: getuid(), effective: geteuid())
+    }
+}
+
+extension BrokerPolicy {
+    fileprivate static func encode(_ service: BrokerService) -> Data? {
+        func record(_ pin: PeerPin) -> PinRecord {
+            PinRecord(executable: pin.executable, hashes: pin.hashes, uid: pin.uid)
+        }
+        let policy = Self(version: 1, consumer: record(service.consumer), desk: record(service.desk),
+                          scope: service.scope, state: service.state)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return try? encoder.encode(policy)
+    }
+}
+
+/// Offline installer inputs only. Exact readback requires both artifacts;
+/// path provenance, rollback protection and release verification are separate.
+struct InstallPolicy {
+    let broker, consumer: Data
+
+    init?(_ approved: BrokerService) {
+        let uid = approved.consumer.uid
+        guard approved.state != approved.desk.executable,
+              approved.state != approved.consumer.executable,
+              let raw = BrokerPolicy.encode(approved),
+              let parsed = BrokerPolicy.decode(raw, real: uid, effective: uid),
+              let assignment = HistoryAssignment.encode(approved.scope),
+              approved.scope.verifies(consumer: assignment, broker: parsed.scope)
+        else { return nil }
+        broker = raw
+        consumer = assignment
+    }
+
+    func matches(broker: Data, consumer: Data) -> Bool {
+        self.broker == broker && self.consumer == consumer
     }
 }
