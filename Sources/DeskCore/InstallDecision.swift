@@ -43,6 +43,11 @@ final class InstallDecision {
         fileprivate init(_ owner: InstallDecision) { self.owner = owner }
         var transaction: Data { owner.transaction }
 
+        // Copy on the installer queue. Only the immutable request goes to IO.
+        var request: GenerationRetirement {
+            GenerationRetirement(generation: owner.service.scope.generation, transaction: transaction)
+        }
+
         /// Resume on the original queue after exclusive protected record
         /// creation and sync. Transfer the bootstrap once, in this turn.
         func finish(_ record: RetirementRecord?) -> Bootstrap? {
@@ -144,6 +149,23 @@ final class InstallDecision {
     }
 }
 
+/// Burn the generation BEFORE bootstrap, not after a timeout when the
+/// installer may already be dead. A fresh transaction cannot reuse it.
+/// Requires the same protected, nonrollback directory across restarts.
+struct GenerationRetirement: Sendable {
+    fileprivate let generation: String
+    fileprivate let transaction: Data
+
+    func persist(in directory: Int32) -> RetirementRecord? {
+        guard let pin = DecisionDirectory(directory),
+              record("generation-", Data(generation.utf8), Data(), directory, { fsync($0) == 0 }),
+              let receipt = RetirementRecord.persist(transaction, in: directory),
+              receipt.directory == pin else { return nil }
+        return receipt
+    }
+}
+
+/// Transaction-only primitive; not sufficient for generation fencing.
 /// Installer IO queue. Borrow an independently pinned private installer
 /// directory descriptor, never the service directory. The installer must
 /// already be running under its trusted UID. No receipt recovery from disk.

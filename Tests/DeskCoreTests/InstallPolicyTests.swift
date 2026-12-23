@@ -307,3 +307,74 @@ private func order(_ fd: Int32) throws {
         }
     }
 }
+
+@Test func generationFence() throws {
+    for fault in ["lateWorker", "equivalent", "lostAck", "falseAfterRename", "partialIntent", "unsafe", "missing"] {
+        try retirementFixture { fd, installer in
+            try retirementFixture { state, worker in
+                let client = NSObject(), channel = NSObject()
+                func hash(_ n: UInt8) -> Data { Data(repeating: n, count: 20) }
+                func decision(_ service: BrokerService) throws -> InstallDecision {
+                    try #require(InstallDecision(connection: client, service: service, setupPeer: hash(3),
+                                                 deskPeer: hash(1), deadline: .now + .seconds(60)))
+                }
+                let d = try decision(plan())
+                let ticket = try #require(d.respond(approved: true))
+                let b = try #require(ticket.finish(ticket.request.persist(in: fd)))
+                let f = try #require(b.bindWorker(channel, verified: hash(4)))
+                _ = try #require(b.echo(client, verified: hash(3), nonce: Data(count: 32)))
+                let grant = SetupGrant(scope: f.scope, setupPeer: f.setupPeer, deskPeer: f.deskPeer,
+                                       transaction: f.transaction)
+                let key = P256.Signing.PrivateKey().publicKey.x963Representation
+                let binding = DeskBinding(scope: f.scope, publicKey: key, wrapped: Data([1]), peer: f.deskPeer)
+                if fault == "equivalent" {
+                    let other = SetupGrant(scope: f.scope, setupPeer: f.setupPeer, deskPeer: f.deskPeer,
+                                           transaction: Data(count: 32))
+                    try #require(other != grant)
+                    let old = BindingStore(directory: state, authorizePublication: { _, _ in true }) { other }
+                    try #require(old.commitIfCurrent(other, binding: binding, unexpired: { true }))
+                }
+                let store = BindingStore(directory: state, authorizePublication: { _, _ in false }) { grant }
+                let staged = try #require(store.stage(grant, binding: binding, unexpired: { true }))
+                let p = try #require(b.prepare(channel, verified: hash(4), grant: grant, publicKey: key))
+                func restart() throws {
+                    let fresh = open(installer.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+                    try #require(fresh >= 0)
+                    defer { close(fresh) }
+                    let retry = try #require(try decision(plan()).respond(approved: true))
+                    #expect(retry.request.persist(in: fresh) == nil, "generation reused: \(fault)")
+                }
+                if fault == "partialIntent" {
+                    try Data([123]).write(to: installer.appendingPathComponent(p.intent.name))
+                    #expect(p.finish(p.intent.persist(in: fd)) == nil)
+                    staged.discard()
+                } else {
+                    _ = try #require(p.finish(p.intent.persist(in: fd)))
+                    if fault == "lateWorker" {
+                        // Coordinator timed out; worker's deadline and authority still live.
+                        d.cancel()
+                        #expect(store.load() == nil)
+                        try restart()
+                    }
+                    if fault == "missing" {
+                        staged.discard()
+                    } else {
+                        let reply = staged.resume(unexpired: { true }) { rename in
+                            let published = rename()
+                            #expect(published == (fault != "equivalent"))
+                            return fault == "falseAfterRename" ? false : published
+                        }
+                        #expect(reply == (fault != "falseAfterRename" && fault != "equivalent"))
+                        // Drop the reply even on success. Matching bytes prove no provenance.
+                        #expect(store.load() == binding)
+                        if fault == "unsafe" {
+                            try #require(chmod(worker.appendingPathComponent("binding").path, 0o644) == 0)
+                        }
+                    }
+                }
+                #expect((store.load() == nil) == ["missing", "unsafe", "partialIntent"].contains(fault))
+                try restart()
+            }
+        }
+    }
+}

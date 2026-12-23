@@ -355,10 +355,13 @@ fresh local prompt callback to respond; invalidate on disconnect, changed
 pins or cancellation. Keep the original continuous deadline. A transaction
 is a record identifier, never authority.
 
-A positive prompt starts retirement, not enrollment. Persist the transaction
+A positive prompt starts retirement, not enrollment. Copy Retirement.request
+on the installer queue. Use GenerationRetirement.persist off queue to
+exclusively burn the generation and sync its marker and directory BEFORE
+bootstrap, even on the happy path. Then it persists the transaction
 exclusively in protected installer state and sync off queue. Return only
 to that same ticket on the original queue; pass nil on error or uncertainty.
-RetirementRecord.persist takes a copied transaction and a borrowed, independently
+The underlying RetirementRecord.persist takes a copied transaction and a borrowed, independently
 pinned installer directory FD (trusted installer UID, private 0700, ACL-free).
 It exclusively creates an empty marker named by transaction digest, syncs the
 file and directory, and returns an in-memory receipt for that transaction only.
@@ -444,3 +447,30 @@ teardown; the transport must cancel, fence and reconcile as above. No
 listener or channel creation here: even a valid peer is not evidence of
 the intended worker instance. Private cross-UID provisioning, live message
 identity and trusted approval still require independent proof.
+
+### Lost setup reply: fence, never recover (offline)
+
+The only user-facing failure text is “Setup didn’t finish. Run setup again.”
+Keep any repeat authorization inside the same bundled Touch ID flow. No
+diagnostic state, separate prompt, automatic retry or key deletion.
+
+The generation reservation prevents another setup via Retirement.request
+after process restart with the same private directory. Preserve this
+directory across generations; never delete reservations. The lower-level
+transaction-only primitive remains available for isolated fixtures; it
+does NOT fence generations. Require the generation path at integration.
+
+This is not a service admission mechanism. Provisioning must start disabled
+and stay disabled across restart unless separately authorized. On ambiguity
+stop admission, invalidate sessions, independently fence and drain worker,
+installer IO, engine, children and outstanding replies, and prevent relaunch.
+Neither a late success nor any marker or binding can authorize activation.
+A worker may still publish after coordinator timeout. A matching binding may
+belong to another transaction. Missing and unsafe bindings both load as nil.
+Require proven quiescence, nonrollback retirement and fresh independently
+authorized provisioning with a new generation. These operational barriers,
+trusted storage continuity and UI are not implemented by the fixture.
+
+Defer transaction attribution unless field evidence shows frequent ambiguous
+setups. That would require review of a versioned binding carrying transaction
+identity in the same atomic publication, never a separate receipt sidecar.
