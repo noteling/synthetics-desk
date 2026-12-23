@@ -270,3 +270,14 @@ watchdog does not extend the broker deadline. No assignment loader, protected
 writer or projection is connected; no history can be served. No broker launch
 configuration, signing or installation is supplied by this build. Never install
 a development build or substitute ConsumerFixture for a pinned executable.
+
+### Independent consumer assignment (offline codec)
+
+The trusted installer encodes the originally approved scope separately
+as HistoryAssignment, not by extracting it from a broker file or request.
+Canonical sorted JSON as above (65536 bytes max): only scope and integer
+version 1. The pair array order matters. For readback, validate broker
+policy first and call approved.verifies(consumer:broker:) with raw consumer
+bytes and that validated service scope. A match only establishes scope
+agreement, not authorization, file provenance, freshness or pin validity.
+No path loader, installer, or activation here; the child still denies.

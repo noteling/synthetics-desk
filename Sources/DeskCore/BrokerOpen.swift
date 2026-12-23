@@ -1,12 +1,15 @@
 import Foundation
 import CryptoKit
 
-struct BrokerScope: Equatable, Codable {
-    struct Pair: Equatable, Codable {
-        let home, employee: String
+import HistoryTransport
+
+typealias BrokerScope = HistoryScope
+
+extension BrokerScope {
+    /// Installer readback: neither artifact can substitute for original approval.
+    func verifies(consumer: Data, broker: BrokerScope) -> Bool {
+        broker == self && HistoryAssignment.decode(consumer) == self
     }
-    let installation, generation, owner: String
-    let pairs: [Pair]
 }
 
 struct DeskBinding: Equatable, Codable {
@@ -22,16 +25,6 @@ extension BrokerScope {
             withUnsafeBytes(of: UInt16(id.utf8.count).bigEndian) { bytes.append(contentsOf: $0) }
             bytes.append(contentsOf: id.utf8)
         }
-    }
-
-    var valid: Bool {
-        let ids = [installation, generation, owner] + pairs.flatMap { [$0.home, $0.employee] }
-        return !pairs.isEmpty &&
-            Set(pairs.map(\.home)).count == pairs.count &&
-            Set(pairs.map(\.employee)).count == pairs.count &&
-            ids.allSatisfy {
-                (1...256).contains($0.utf8.count) && $0.utf8.allSatisfy { (32...126).contains($0) }
-            }
     }
 }
 
