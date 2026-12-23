@@ -60,9 +60,15 @@ final class BindingStore: EnrollmentStore {
         return close(fd) == 0 && synced
     }
 
+    // Swift equality alone can equate an invalid identifier to a valid one.
+    private func matchesCurrent(_ grant: SetupGrant) -> Bool {
+        guard let live = current(), live.scope.valid else { return false }
+        return live == grant
+    }
+
     func commitIfCurrent(_ grant: SetupGrant, binding b: DeskBinding, unexpired: () -> Bool) -> Bool {
         guard trusted, grant.scope.valid, grant.setupPeer.count == 20, grant.scope == b.scope, grant.deskPeer == b.peer,
-              let bytes = encode(b), current() == grant, unexpired(),
+              let bytes = encode(b), matchesCurrent(grant), unexpired(),
               spend(grant.transaction) else { return false }
         let name = "pending-" + UUID().uuidString
         let fd = openat(directory, name, O_WRONLY | O_CLOEXEC | O_NOFOLLOW | O_CREAT | O_EXCL, 0o600)
@@ -71,7 +77,7 @@ final class BindingStore: EnrollmentStore {
         let staged = fchmod(fd, 0o600) == 0 && InstallPath.noExtendedACL(fd) &&
             bytes.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) } == bytes.count &&
             fsync(fd) == 0
-        guard close(fd) == 0, staged, current() == grant, unexpired() else { return false }
+        guard close(fd) == 0, staged, matchesCurrent(grant), unexpired() else { return false }
         return renameatx_np(directory, name, directory, "binding", UInt32(RENAME_EXCL)) == 0
     }
 }
