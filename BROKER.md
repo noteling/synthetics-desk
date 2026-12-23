@@ -417,3 +417,25 @@ Intent means publication is possible, not that it happened. Even a lost
 reply or a reported failure may leave a binding. Fence and drain the worker
 and reconcile protected state before any further action. No retry, replay,
 automatic activation, recovery reader or cross-UID transport here.
+
+### Enrollment peer boundary (offline)
+
+Use EnrollmentPins with six independent protected pins. Setup runs as the
+Desk user, worker as the broker and consumer user, installer as a third
+non-root user. Each executable and every allowed slice is role-specific.
+Validation compares literal printable paths; provisioning must separately
+verify protected files, reject filesystem aliases and attest every slice.
+The broker policy alone cannot supply these roles.
+
+On a single serial queue, retain a separate EnrollmentPeer per preselected
+connection before activation. Use the worker pin for installer → worker
+connections, installer pin for the reverse and setup pin for setup clients.
+On each original incoming dictionary use verifiedHash, never cached claims.
+Only an authenticated fieldless ready message on the transaction's private
+worker channel can advance bindWorker. Verify again for prepare, and use
+the reciprocal checks for bootstrap, confirm, approve, propose and stage.
+A nil initializer or verification failure burns the attempt. Invalidate on
+teardown; the transport must cancel, fence and reconcile as above. No
+listener or channel creation here: even a valid peer is not evidence of
+the intended worker instance. Private cross-UID provisioning, live message
+identity and trusted approval still require independent proof.
