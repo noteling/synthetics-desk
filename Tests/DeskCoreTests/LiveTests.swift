@@ -593,12 +593,36 @@ import Testing
     #expect(desk.destination == nil)
 }
 
+// A stop can queue behind a nonce request. Allow the three-second signal
+// deadline plus scheduling slack, but finish as soon as the POST arrives.
+@MainActor private func waitForSignals(_ count: Int, from server: Backend) async throws {
+    let limit = ContinuousClock.now + .seconds(4)
+    while server.signals.count < count && ContinuousClock.now < limit {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    try #require(server.signals.count == count)
+}
+
 @MainActor @Test func typingIdleStop() async throws {
-    let server = Backend(), desk = server.desk
+    let server = Backend()
+    let gate = AsyncStream<Void>.makeStream()
+    defer { gate.continuation.finish() }
+    var requested: Duration?
+    let desk = DeskSession(sleepForIdle: { duration in
+        requested = duration
+        for await _ in gate.stream { break }
+    }, send: server.handle)
     await desk.openChat("sample", port: "9898")
     desk.edit("a", at: try #require(desk.destination))
+    // Keep the real pulse clock. Release the sleeper only once the edit is
+    // three seconds old, independent of when its queued task actually ran.
     try await Task.sleep(for: .seconds(3))
-    #expect(await eventually { server.signals.count >= 4 })
+    try await waitForSignals(2, from: server)
+    #expect(server.signals.last?.httpBody == Data(#"{"typing":true}"#.utf8))
+    gate.continuation.yield(())
+    try await waitForSignals(4, from: server)
+    #expect(requested == .seconds(3))
+    #expect(server.signals.map(\.httpMethod) == ["GET","POST","GET","POST"])
     #expect(server.signals.last?.httpBody == Data(#"{"typing":false}"#.utf8))
 }
 
@@ -608,7 +632,7 @@ import Testing
     let target = try #require(desk.destination)
     server.onAuth = { desk.edit("", at: target) }
     desk.edit("draft", at: target)
-    #expect(await eventually { server.signals.count >= 3 })
+    try await waitForSignals(3, from: server)
     #expect(server.signals.map(\.httpMethod) == ["GET","GET","POST"])
     #expect(server.signals.last?.httpBody == Data(#"{"typing":false}"#.utf8))
 }
