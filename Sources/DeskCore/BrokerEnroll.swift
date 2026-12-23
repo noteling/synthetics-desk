@@ -38,7 +38,7 @@ final class BrokerEnroll {
         return bytes
     }
 
-    func finish(_ current: SetupGrant?, result: TouchEnrollment, store: any EnrollmentStore) -> Bool {
+    private func verify(_ current: SetupGrant?, _ result: TouchEnrollment) -> (SetupGrant, DeskBinding, Instant)? {
         let prior = state
         invalidate()
         guard case let .pending(g, bytes, deadline) = prior,
@@ -46,10 +46,44 @@ final class BrokerEnroll {
               !result.wrapped.isEmpty,
               let key = try? P256.Signing.PublicKey(x963Representation: result.publicKey),
               let sig = try? P256.Signing.ECDSASignature(derRepresentation: result.proof),
-              key.isValidSignature(sig, for: bytes), now() < deadline else { return false }
+              key.isValidSignature(sig, for: bytes), now() < deadline else { return nil }
         let binding = DeskBinding(scope: g.scope, publicKey: result.publicKey,
                                   wrapped: result.wrapped, peer: g.deskPeer)
+        return (g, binding, deadline)
+    }
+
+    func finish(_ current: SetupGrant?, result: TouchEnrollment, store: any EnrollmentStore) -> Bool {
+        guard let (g, binding, deadline) = verify(current, result) else { return false }
         return store.commitIfCurrent(g, binding: binding) { now() < deadline }
+    }
+
+    // Local capability, never serialized. Confine to the worker queue.
+    final class Pending {
+        let grant: SetupGrant
+        let publicKey: Data
+        private let file: BindingStore.Staged
+        private let unexpired: () -> Bool
+
+        fileprivate init(_ grant: SetupGrant, _ key: Data, _ file: BindingStore.Staged,
+                         unexpired: @escaping () -> Bool) {
+            self.grant = grant
+            publicKey = key
+            self.file = file
+            self.unexpired = unexpired
+        }
+
+        func discard() { file.discard() }
+
+        // Only after matching the installer's separate publication reply.
+        func resume(gate: (() -> Bool) -> Bool) -> Bool {
+            file.resume(unexpired: unexpired, gate: gate)
+        }
+    }
+
+    func stage(_ current: SetupGrant?, result: TouchEnrollment, store: BindingStore) -> Pending? {
+        guard let (g, binding, deadline) = verify(current, result),
+              let file = store.stage(g, binding: binding, unexpired: { now() < deadline }) else { return nil }
+        return Pending(g, binding.publicKey, file) { [now] in now() < deadline }
     }
 
     func invalidate() { state = .closed }

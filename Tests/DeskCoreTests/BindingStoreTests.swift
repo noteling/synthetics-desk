@@ -207,3 +207,71 @@ private func fixture(_ body: (Int32, URL) throws -> Void) throws {
         }
     }
 }
+
+@Test func suspendedPublication() throws {
+    for outcome in ["allow", "cancel", "abandon", "expired", "stale", "mode", "deny", "skip", "exists", "badProof"] {
+        try fixture { fd, path in
+            var time = ContinuousClock.now
+            let attempt = BrokerEnroll(now: { time })
+            let challenge = try #require(attempt.begin(grant))
+            let key = P256.Signing.PrivateKey()
+            let result = TouchEnrollment(wrapped: Data([1]), publicKey: key.publicKey.x963Representation,
+                proof: try key.signature(for: outcome == "badProof" ? Data() : challenge).derRepresentation)
+            var live: SetupGrant? = grant
+            var inside = false
+            let borrowed = dup(fd)
+            try #require(borrowed >= 0)
+            let store = BindingStore(directory: borrowed, authorizePublication: { _, _ in
+                Issue.record("unexpected synchronous approval")
+                return false
+            }) {
+                #expect(!inside)
+                return live
+            }
+            var pending = attempt.stage(grant, result: result, store: store)
+            close(borrowed)
+            let reader = BindingStore(directory: fd, authorizePublication: { _, _ in true }) { grant }
+            #expect(attempt.stage(grant, result: result, store: reader) == nil)
+            func names() throws -> [String] {
+                try FileManager.default.contentsOfDirectory(atPath: path.deletingLastPathComponent().path)
+            }
+            if outcome == "badProof" {
+                #expect(pending == nil)
+                #expect(try names().isEmpty)
+                return
+            }
+            try #require(pending?.grant == grant && pending?.publicKey == result.publicKey)
+            #expect(try names().filter { $0.hasPrefix("pending-") }.count == 1)
+            #expect(reader.load() == nil)
+            if outcome == "cancel" { pending?.discard() }
+            if outcome == "abandon" { pending = nil }
+            if outcome == "stale" { live = nil }
+            if outcome == "mode" { try #require(fchmod(fd, 0o755) == 0) }
+            if outcome == "exists" { try Data([7]).write(to: path) }
+            var calls = 0
+            let ok = pending?.resume { publish in
+                calls += 1
+                inside = true
+                defer { inside = false }
+                if outcome == "expired" { time += .seconds(60) }
+                if outcome == "deny" { return false }
+                if outcome == "skip" { return true }
+                #expect(pending?.resume { $0() } == false)
+                if outcome == "exists" {
+                    #expect(!publish())
+                    #expect((try? Data(contentsOf: path)) == Data([7]))
+                    #expect(unlink(path.path) == 0)
+                }
+                return publish()
+            } ?? false
+            #expect(calls == (["cancel", "abandon", "stale", "mode"].contains(outcome) ? 0 : 1))
+            #expect(ok == (outcome == "allow"))
+            try #require(fchmod(fd, 0o700) == 0)
+            live = grant
+            #expect(pending?.resume { $0() } != true)
+            #expect((reader.load()?.publicKey == result.publicKey) == ok)
+            #expect(try !names().contains { $0.hasPrefix("pending-") })
+            #expect(!reader.commitIfCurrent(grant, binding: binding(), unexpired: { true }))
+        }
+    }
+}

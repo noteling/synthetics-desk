@@ -221,11 +221,25 @@ is irreversible but does not guarantee publication. The worker still checks
 its live grant and deadline before exclusive rename. Missing reply or receipt
 means unknown: fence the worker and reconcile protected state, never retry.
 
-This synchronous callback is for offline decisions only. Before adding IPC,
-split staging from one-shot resume on the worker queue; never block peer
-invalidation on the reply. Retain the spent marker and both original deadlines
-(installer transaction and enrollment challenge) through suspension. The
-read-only broker explicitly denies publication.
+The synchronous callback is for offline decisions only. The suspended
+path uses BrokerEnroll.stage instead of finish. On the serial worker queue,
+retain one Pending and request approval for exactly its grant and publicKey
+over the original verified installer channel. Never hold a lock or block
+invalidation waiting for approval. Supply a denying synchronous callback.
+Pending holds a duplicated directory descriptor, the original challenge
+deadline, and the store (so avoid a cycle via its current callback).
+Discard on denial, ambiguity or teardown; invalidate worker authorization
+independently. Neither a challenge nor a setup echo authorizes publication.
+
+Only on a matched affirmative reply, consume Pending via resume once.
+It checks directory and current grant before entering a trusted local gate.
+The gate must serialize worker liveness and original transaction deadline
+with publication against invalidation: refuse without invoking its closure,
+or invoke once under lock and return its result. Inside, recheck original
+challenge expiry and exclusively rename; do not reacquire the worker lock
+via current. No IPC in the gate. The worker gate, peer verification and
+reply matching must be integrated separately before use. The read-only
+broker explicitly denies publication.
 
 BindingStore adds a second barrier in the protected directory. After
 validation and before staging, create an exclusive spent marker named
