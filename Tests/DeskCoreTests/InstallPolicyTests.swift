@@ -184,7 +184,7 @@ private func order(_ fd: Int32) throws {
         var previous: PublicationIntent.Receipt?
         for fault in ["unbound","alias","nil","size","setup","desk","consumer","expired","duplicate",
                       "early","channel","slice","grant","scope","key","late","again","file","dir","cancel",
-                      "timeout","cross","ok"] {
+                      "timeout","cross","otherDirectory","ok"] {
             let client = NSObject(), worker = NSObject()
             let end = ContinuousClock.now + .seconds(10)
             var time = end - .seconds(1)
@@ -192,7 +192,10 @@ private func order(_ fd: Int32) throws {
             let d = try #require(InstallDecision(connection: client, service: service, setupPeer: hash(3),
                                                 deskPeer: hash(1), deadline: end, now: { time }))
             let ticket = try #require(d.respond(approved: true))
-            let b = try #require(ticket.finish(RetirementRecord.persist(ticket.transaction, in: fd)))
+            let borrowed = dup(fd)
+            try #require(borrowed >= 0)
+            defer { close(borrowed) }
+            let b = try #require(ticket.finish(RetirementRecord.persist(ticket.transaction, in: borrowed)))
             func echo() -> Data? { b.echo(client, verified: hash(3), nonce: d.transaction) }
             if fault == "unbound" { #expect(echo() == nil) }
             if fault == "expired" { time = end }
@@ -229,6 +232,17 @@ private func order(_ fd: Int32) throws {
                 continue
             }
             let p = try #require(pending)
+            if fault == "otherDirectory" {
+                try retirementFixture { other, path in
+                    // Same descriptor number as retirement, different directory.
+                    try #require(dup2(other, borrowed) == borrowed)
+                    let receipt = p.intent.persist(in: borrowed)
+                    #expect(receipt == nil)
+                    #expect(!FileManager.default.fileExists(atPath: path.appendingPathComponent(p.intent.name).path))
+                    #expect(p.finish(receipt) == nil)
+                }
+                continue
+            }
             if fault == "again" { #expect(prepare() == nil) }
             var calls = [Int32]()
             let receipt = p.intent.persist(in: fd) { file in
@@ -250,6 +264,7 @@ private func order(_ fd: Int32) throws {
                 #expect(approval.publicKey == key && approval.grant == grant)
                 let bytes = try Data(contentsOf: url.appendingPathComponent(p.intent.name))
                 let json = try #require(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+                #expect(Set(json.keys) == ["version","scope","transaction","setupPeer","deskPeer","workerPeer","publicKey"])
                 #expect(json["publicKey"] as? String == key.base64EncodedString())
                 #expect(json["transaction"] as? String == d.transaction.base64EncodedString())
             }

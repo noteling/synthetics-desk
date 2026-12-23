@@ -46,10 +46,10 @@ final class InstallDecision {
         /// Resume on the original queue after exclusive protected record
         /// creation and sync. Transfer the bootstrap once, in this turn.
         func finish(_ record: RetirementRecord?) -> Bootstrap? {
-            guard owner.state == .retiring, record?.transaction == transaction,
+            guard owner.state == .retiring, let record, record.transaction == transaction,
                   owner.now() < owner.deadline else { owner.cancel(); return nil }
             owner.state = .bootstrapping
-            return Bootstrap(owner)
+            return Bootstrap(owner, record.directory)
         }
     }
 
@@ -57,7 +57,11 @@ final class InstallDecision {
     /// the immutable fields on its dedicated trusted bootstrap channel.
     final class Bootstrap {
         private let owner: InstallDecision
-        fileprivate init(_ owner: InstallDecision) { self.owner = owner }
+        private let directory: DecisionDirectory
+        fileprivate init(_ owner: InstallDecision, _ directory: DecisionDirectory) {
+            self.owner = owner
+            self.directory = directory
+        }
         private var worker: AnyObject?
         private var slice: Data?
 
@@ -108,7 +112,7 @@ final class InstallDecision {
                   key.x963Representation == publicKey,
                   owner.now() < owner.deadline else { owner.cancel(); return nil }
             owner.state = .recording
-            return Publication(owner, connection, PublicationIntent(expected, slice, publicKey))
+            return Publication(owner, connection, PublicationIntent(expected, slice, publicKey, directory))
         }
     }
 
@@ -145,13 +149,14 @@ final class InstallDecision {
 /// already be running under its trusted UID. No receipt recovery from disk.
 struct RetirementRecord: Sendable {
     fileprivate let transaction: Data
-    private init(_ transaction: Data) { self.transaction = transaction }
+    fileprivate let directory: DecisionDirectory
 
     static func persist(_ transaction: Data, in directory: Int32,
                         sync: (Int32) -> Bool = { fsync($0) == 0 }) -> Self? {
         guard transaction.count == 32,
+              let pin = DecisionDirectory(directory),
               record("retired-", transaction, Data(), directory, sync) else { return nil }
-        return Self(transaction)
+        return Self(transaction: transaction, directory: pin)
     }
 }
 
@@ -163,7 +168,13 @@ struct PublicationIntent: Encodable, Equatable, Sendable {
     private let transaction, setupPeer, deskPeer, workerPeer: Data
     fileprivate let publicKey: Data
 
-    fileprivate init(_ grant: SetupGrant, _ worker: Data, _ key: Data) {
+    private let directory: DecisionDirectory
+    private enum CodingKeys: CodingKey {
+        case version, scope, transaction, setupPeer, deskPeer, workerPeer, publicKey
+    }
+
+    fileprivate init(_ grant: SetupGrant, _ worker: Data, _ key: Data, _ directory: DecisionDirectory) {
+        self.directory = directory
         scope = grant.scope
         transaction = grant.transaction
         setupPeer = grant.setupPeer
@@ -183,7 +194,8 @@ struct PublicationIntent: Encodable, Equatable, Sendable {
     var name: String { recordName("intent-", transaction) }
 
     func persist(in directory: Int32, sync: (Int32) -> Bool = { fsync($0) == 0 }) -> Receipt? {
-        guard let data = try? JSONEncoder().encode(self),
+        guard DecisionDirectory(directory) == self.directory,
+              let data = try? JSONEncoder().encode(self),
               record("intent-", transaction, data, directory, sync) else { return nil }
         return Receipt(intent: self)
     }
@@ -193,12 +205,24 @@ private func recordName(_ prefix: String, _ transaction: Data) -> String {
     prefix + SHA256.hash(data: transaction).map { String(format: "%02x", $0) }.joined()
 }
 
+// The adapter retains the original pin throughout; each borrow must
+// remain stable through close. A descriptor number alone can be reused.
+fileprivate struct DecisionDirectory: Equatable, Sendable {
+    private let device: dev_t
+    private let inode: ino_t
+
+    init?(_ directory: Int32) {
+        var s = stat()
+        guard fstat(directory, &s) == 0,
+              InstallPath.allowed(s.st_mode, s.st_uid, s.st_nlink, .state, root: 0, service: geteuid()),
+              InstallPath.noExtendedACL(directory) else { return nil }
+        device = s.st_dev
+        inode = s.st_ino
+    }
+}
+
 private func record(_ prefix: String, _ transaction: Data, _ data: Data, _ directory: Int32,
                     _ sync: (Int32) -> Bool) -> Bool {
-    var s = stat()
-    guard fstat(directory, &s) == 0,
-          InstallPath.allowed(s.st_mode, s.st_uid, s.st_nlink, .state, root: 0, service: geteuid()),
-          InstallPath.noExtendedACL(directory) else { return false }
     let fd = openat(directory, recordName(prefix, transaction),
                     O_WRONLY | O_CLOEXEC | O_NOFOLLOW | O_EXCL | O_CREAT, 0o600)
     guard fd >= 0 else { return false }

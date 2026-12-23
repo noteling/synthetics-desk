@@ -403,7 +403,12 @@ canonical public key. Independent worker proof and staging checks remain
 mandatory. Never send wrapped key material to the installer.
 
 Pass only Publication.intent to IO. Use persist in the same pinned installer
-directory as retirement (default sync only). The exclusive intent file is
+directory as retirement (default sync only). Keep the original descriptor
+open throughout and do not close or replace a borrowed descriptor during
+IO. Each write checks directory permissions and ACLs; intent also checks
+device and inode against retirement before creating the file. This catches
+a misdirected borrow, not a bad initial pin or namespace replacement.
+Directory identity stays in memory only. The exclusive intent file is
 versioned JSON of the transaction, scope, setup/Desk/worker slices and public
 key. Never remove partial files or reconstruct receipts. A successful sync
 of file and directory precedes any positive reply; it does not prove crash
