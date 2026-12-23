@@ -294,6 +294,35 @@ writer or projection is connected; no history can be served. No broker launch
 configuration, signing or installation is supplied by this build. Never install
 a development build or substitute ConsumerFixture for a pinned executable.
 
+### Worker-side setup binding (offline state only)
+
+WorkerBind is per retired transaction, not a listener. Bootstrap the original
+continuous deadline, private installer connection, expected slice hashes,
+scope and transaction from independently trusted state. Check PeerPin on
+each original dictionary before returning its hash. Never use a connection
+description, PID, copied message or client-supplied hash as identity.
+
+* propose returns a fresh nonce only to the provisional setup connection.
+  Setup echoes it on its original authenticated installer channel.
+* Only the installer can confirm over the private worker channel. Deliver
+  the resulting enrollment challenge only to the retained setup connection.
+* stage accepts the proof once on that same connection. Use a store with
+  synchronous authorization disabled and current wired to the worker via
+  weak capture. Keep the pinned directory open through all cleanup, including
+  outstanding IO after invalidation. Send the returned grant and public key
+  only on the original installer channel. This is NOT approval.
+* Only on final affirmative installer response, call approve with its exact
+  grant and public key. Never block a receive/invalidation queue waiting
+  for authorization. Invalidate on either disconnect, cancellation, denial,
+  malformed traffic or timeout. Invalidation before the publication lock
+  wins; once publication wins, cancellation cannot roll it back. Reconcile
+  uncertain publication via protected state; don't retry.
+
+Offline scratch stores only. No endpoint, IPC adapter, real peer checks,
+installer authority or activation. Plan for a separately provisioned non-root
+installer with exact PeerPin; provisioning and cross-account communication
+remain unverified. Do not relax the general pin.
+
 ### Independent consumer assignment (offline codec)
 
 The trusted installer encodes the originally approved scope separately
