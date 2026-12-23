@@ -327,3 +327,23 @@ the original deadline with that transition. Never reconstruct from disk.
 Scratch-tested only. Still requires trusted installer launch and path acquisition,
 power-loss durability and rollback review, and a separate publication decision
 record for reconciliation. No real prompt, worker bootstrap, IPC or activation.
+
+### Installer side of worker binding (offline)
+
+Retain the original pinned setup connection object in InstallDecision.
+On successful retirement, use the returned Bootstrap immediately to
+initialize one dedicated worker with its immutable fields, including the
+unchanged deadline (not a fresh timeout). Keep the object installer-local,
+on the same serial queue. Tie both connections and cancellation to that
+same decision until teardown. On invalidation, timeout or malformed input,
+cancel the decision, close the private channel and fence the worker.
+No blocking work or reentrant callbacks on this queue.
+
+Pass the original setup connection and the hash independently verified on
+its incoming message to echo. Forward the result immediately and once on
+that transaction's private pinned worker channel. The worker must check
+the nonce against its own provisional setup connection. A nil result burns
+the attempt. confirmed means only that the installer accepted the echo and
+has not observed cancellation or expiry; it establishes neither worker
+acceptance nor final permission to publish. No IPC, launch, installer
+identity policy, publication record or activation here.
