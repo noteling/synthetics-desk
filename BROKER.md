@@ -292,3 +292,29 @@ never regenerate it from installed state. Reject literal collisions between
 the state and executable paths. This does not check filesystem aliases,
 install paths, signatures, ownership, generation freshness or authorization.
 No file writes, worker launch, enrollment or activation.
+
+### Worker-side setup binding (offline state only)
+
+WorkerBind is per retired transaction, not a listener. Bootstrap the original
+continuous deadline, private installer connection, expected slice hashes,
+scope and transaction from independently trusted state. Check PeerPin on
+each original dictionary before returning its hash. Never use a connection
+description, PID, copied message or client-supplied hash as identity.
+
+* propose returns a fresh nonce only to the provisional setup connection.
+  Setup echoes it on its original authenticated installer channel.
+* Only the installer can confirm over the private worker channel. Deliver
+  the resulting enrollment challenge only to the retained setup connection.
+* finish accepts the proof once on that same connection. Wire current to
+  the store for local liveness; this does NOT replace final installer
+  authorization after staging. Never block a receive/invalidation queue
+  waiting for authorization. Invalidate on either disconnect, cancellation,
+  malformed traffic or timeout. Reconcile uncertain publication via
+  protected state; don't retry.
+
+No endpoint, IPC adapter, real peer checks, installer authority, persistent
+writes or activation added by this layer.
+
+PeerPin rejects UID 0. This design has not established an installer
+identity compatible with that rule. Resolve the installer peer policy
+before transport integration; do not relax the general pin.
