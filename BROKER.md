@@ -444,3 +444,72 @@ teardown; the transport must cancel, fence and reconcile as above. No
 listener or channel creation here: even a valid peer is not evidence of
 the intended worker instance. Private cross-UID provisioning, live message
 identity and trusted approval still require independent proof.
+
+### Owner-admin approval (offline contract; supersedes prompt ownership above)
+
+Only the trusted owner-run admin provisioner presents and accepts the one
+setup decision, as part of the **same** post-UAT Touch ID step that creates
+the dedicated service account. No earlier or later approval, no prompt by
+a service, no Desk assertion and no per-worker confirmation. No new TCC or
+entitlement prompt; stop on unexpected permission requirements. Proposed
+single view (brackets stand for actual values):
+
+> **Set up Touch ID for Synthetics Desk on this Mac?**
+>
+> Create a private background account that cannot sign in. Link this
+> copy of Desk to [owner]. Each time you open Desk, use Touch ID to read
+> message history for these employees only:
+>
+> [employee] — workspace [home]  (one row for every approved pair)
+>
+> This does not let Desk send messages or answer questions.
+> This setup is only for [installation], version [generation],
+> setup number [transaction], Touch ID key [key fingerprint].
+> Cancel leaves protected access off.
+>
+> **Set up with Touch ID** / **Cancel**
+
+Render from the protected immutable snapshot, not Desk labels. Show all
+values as inert, quoted, escaped text with whitespace unambiguous, no
+elision or hidden rows. Include full transaction hex and SHA-256 hex of
+the canonical public key, plus full setup and Desk release slice hashes
+under release details in that same view. Never log the view. Compare exact
+bytes, not displayed fingerprints. An enrollment touch proves possession;
+it is not another scope decision. Enrollment never opens a read session.
+
+Offline fixture collapses two authorities onto one serial queue:
+
+1. Pin the original setup connection, validated release and policy. Freeze
+   one InstallDecision (fresh transaction, continuous deadline) and one
+   OwnerApproval with the independently authenticated setup public key.
+   Render its exact grant and key. On the original decision queue call
+   accept once with that same presentation reference only from its own
+   affirmative admin callback, nil otherwise. Never select a callback by
+   transaction ID, recreate a presentation or accept an inbound Boolean.
+2. Journal and sync provisioning and retirement before any bootstrap.
+   Keep the original deadline and cancellations through worker staging.
+   Route the verified original worker request through that presentation's
+   prepare, not directly to Bootstrap.prepare. Require the exact grant and
+   key, then follow publication intent above. No new approval on restart,
+   timeout, worker replacement or receipt loss.
+3. Decline, abort, disconnect or any failure: cancel, disable entry points,
+   fence and drain all jobs, invalidate both channels and discard staging.
+   Reconcile possible publication against protected state before cleanup;
+   revoke the generation even if rename won. No usable half-binding.
+   Preserve spent markers and evidence in admin custody. Reverse only
+   verified journaled creations (pins, jobs, files, service-owned references
+   and data, then newly created account and private group after UUID, ID
+   and exclusive ownership checks). Never restore old authority. Ambiguous
+   state stays disabled; no deletion, ID reuse, retry or activation.
+
+**Not a deployable path.** The installer still has lower-level fixture APIs.
+Before integration enforce this gate inside InstallDecision itself, including
+checking the approved key in Bootstrap.prepare; remove bypass paths.
+The real service cannot mint a transaction before its account exists:
+require a reviewed protected reservation and exact one-use handoff retaining
+connection, transaction and deadline, not a second decision. TouchSigner
+currently creates a key *after* challenge; require authenticated precommit
+of that same key before confirmation without an extra prompt or persistent
+orphan. Stop if either ordering cannot be proven. No trust transport,
+account lifecycle, prompt count, private instance, journal durability,
+rollback or hardware behavior is established by this fixture.
