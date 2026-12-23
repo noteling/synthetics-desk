@@ -44,9 +44,32 @@ final class InstallDecision {
         /// Resume on the original queue after exclusive protected record
         /// creation and sync. Only true permits proceeding to worker bootstrap
         /// in this queue turn. Not a SetupGrant or publication approval.
-        func finish(synced: Bool) -> Bool {
+        func finish(_ record: RetirementRecord?) -> Bool {
             defer { owner.cancel() }
-            return owner.state == .retiring && synced && owner.now() < owner.deadline
+            return owner.state == .retiring && record?.transaction == transaction && owner.now() < owner.deadline
         }
+    }
+}
+
+/// Installer IO queue. Borrow an independently pinned private installer
+/// directory descriptor, never the service directory. The installer must
+/// already be running under its trusted UID. No receipt recovery from disk.
+struct RetirementRecord: Sendable {
+    fileprivate let transaction: Data
+    private init(_ transaction: Data) { self.transaction = transaction }
+
+    static func persist(_ transaction: Data, in directory: Int32,
+                        sync: (Int32) -> Bool = { fsync($0) == 0 }) -> Self? {
+        var s = stat()
+        guard transaction.count == 32, fstat(directory, &s) == 0,
+              InstallPath.allowed(s.st_mode, s.st_uid, s.st_nlink, .state, root: 0, service: geteuid()),
+              InstallPath.noExtendedACL(directory) else { return nil }
+        let name = "retired-" + SHA256.hash(data: transaction).map { String(format: "%02x", $0) }.joined()
+        let fd = openat(directory, name, O_WRONLY | O_CLOEXEC | O_NOFOLLOW | O_EXCL | O_CREAT, 0o600)
+        guard fd >= 0 else { return nil }
+        // Never unlink on failure: even an uncertain retirement is spent.
+        let complete = sync(fd) && sync(directory)
+        guard close(fd) == 0, complete else { return nil }
+        return Self(transaction)
     }
 }

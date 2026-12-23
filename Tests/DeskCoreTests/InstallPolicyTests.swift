@@ -59,7 +59,23 @@ private func plan(_ state: String = "/state", uid: uid_t = 500) -> BrokerService
     #expect(first.setupPeer == setup && first.deskPeer == desk)
 }
 
+private func retirementFixture(_ body: (Int32, URL) throws -> Void) throws {
+    let url = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        .appendingPathComponent("installer-" + UUID().uuidString)
+    try #require(mkdir(url.path, 0o700) == 0)
+    defer { try? FileManager.default.removeItem(at: url) }
+    try #require(chmod(url.path, 0o700) == 0)
+    let fd = open(url.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+    try #require(fd >= 0)
+    defer { close(fd) }
+    try body(fd, url)
+}
+
 @Test func retirementOrder() throws {
+    try retirementFixture { fd, _ in try order(fd) }
+}
+
+private func order(_ fd: Int32) throws {
     let end = ContinuousClock.now + .seconds(60)
     var clock = end - .seconds(1)
     func fresh() throws -> InstallDecision {
@@ -68,7 +84,7 @@ private func plan(_ state: String = "/state", uid: uid_t = 500) -> BrokerService
                                      deadline: end, now: { clock }))
     }
     let other = try fresh()
-    for fault in ["deny", "cancel", "expired", "duplicate", "lost", "sync", "late", "ok"] {
+    for fault in ["deny", "cancel", "expired", "duplicate", "lost", "sync", "crossed", "late", "ok"] {
         clock = end - .seconds(1)
         let d = try fresh()
         if fault == "cancel" { d.cancel() }
@@ -78,14 +94,45 @@ private func plan(_ state: String = "/state", uid: uid_t = 500) -> BrokerService
         #expect((ticket != nil) == started)
         if let ticket {
             #expect(ticket.transaction == d.transaction)
+            let record = try #require(RetirementRecord.persist(ticket.transaction, in: fd))
+            let crossed = try #require(RetirementRecord.persist(try fresh().transaction, in: fd))
             if fault == "duplicate" { #expect(d.respond(approved: true) == nil) }
             if fault == "lost" { d.cancel() }
             if fault == "late" { clock = end }
-            #expect(ticket.finish(synced: fault != "sync") == (fault == "ok"))
-            #expect(!ticket.finish(synced: true))
+            #expect(ticket.finish(fault == "sync" ? nil : fault == "crossed" ? crossed : record) == (fault == "ok"))
+            #expect(!ticket.finish(record))
         }
         clock = end - .seconds(1)
         #expect(d.respond(approved: true) == nil)
     }
-    #expect(other.respond(approved: true)?.finish(synced: true) == true)
+    let proof = try #require(RetirementRecord.persist(other.transaction, in: fd))
+    #expect(other.respond(approved: true)?.finish(proof) == true)
+}
+
+@Test func retirementStorage() throws {
+    try retirementFixture { fd, url in
+        func names() throws -> [String] { try FileManager.default.contentsOfDirectory(atPath: url.path) }
+        let tx = Data(repeating: 9, count: 32)
+        #expect(RetirementRecord.persist(Data(), in: fd) == nil)
+        try #require(fchmod(fd, 0o750) == 0)
+        #expect(RetirementRecord.persist(tx, in: fd) == nil)
+        #expect(try names().isEmpty)
+        try #require(fchmod(fd, 0o700) == 0)
+        for fail in [1, 2] {
+            var calls = [Int32]()
+            let id = Data(repeating: UInt8(fail), count: 32)
+            let result = RetirementRecord.persist(id, in: fd) {
+                calls.append($0)
+                return calls.count != fail
+            }
+            #expect(result == nil)
+            #expect(calls.count == fail)
+            #expect(calls.first != fd)
+            if fail == 2 { #expect(calls.last == fd) }
+            #expect(RetirementRecord.persist(id, in: fd) == nil)
+        }
+        #expect(RetirementRecord.persist(tx, in: fd) != nil)
+        #expect(RetirementRecord.persist(tx, in: fd) == nil)
+        #expect(try names().count == 3)
+    }
 }
