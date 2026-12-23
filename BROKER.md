@@ -207,3 +207,23 @@ a nonce is pending; the client cannot prove freshness from these bytes.
 TouchSigner checks restored public key against the supplied key. Do
 not sign enrollment challenges on this connection. This gate alone does
 not verify the peer, implement transport or enable a UI.
+
+### Setup retirement (offline; installer still required)
+
+The installer must irrevocably spend the specific admin authorization
+before releasing one connection-bound SetupGrant. Use a fresh random
+32-byte transaction per decision. Never restore grants after restart,
+reissue on timeout or allow another connection to claim the transaction.
+Cancellation before the final serialized grant/deadline check prevents
+publication; after that decision treat a missing receipt as inconclusive.
+Reconcile protected state rather than automatically retrying.
+
+BindingStore adds a second barrier in the protected directory. After
+validation and before staging, create an exclusive spent marker named
+by transaction digest, sync file and directory, and retain it even on
+failure. A newly constructed store cannot publish using that transaction
+again. Recheck authorization after staging. Require no extended ACL on
+the directory, staged file and opened binding. This assumes a single
+serialized service writer, no rollback or marker deletion, and local
+filesystem support. It is not proof of power-loss durability or a
+substitute for installer retirement. No installer handoff is wired yet.
