@@ -301,3 +301,22 @@ never regenerate it from installed state. Reject literal collisions between
 the state and executable paths. This does not check filesystem aliases,
 install paths, signatures, ownership, generation freshness or authorization.
 No file writes, worker launch, enrollment or activation.
+
+### Installer prompt lifetime (offline)
+
+InstallDecision belongs to the installer, not the broker or setup client.
+Construct once on the installer queue after independently validating the
+release, generation, setup and Desk slices and pinning the setup connection.
+Display the exact immutable service scope from this instance. Route only the
+fresh local prompt callback to respond; invalidate on disconnect, changed
+pins or cancellation. Keep the original continuous deadline. A transaction
+is a record identifier, never authority.
+
+A positive prompt starts retirement, not enrollment. Persist the transaction
+exclusively in protected installer state and sync off queue. Return only
+to that same ticket on the original queue; any error or uncertainty is
+synced=false. Only one successful finish may hand off immediately to the
+worker bootstrap phase on that queue. Transfer cancellation tracking and
+the original deadline with that transition. Never reconstruct from disk.
+No prompt, durable installer store, worker bootstrap, IPC or activation is
+implemented by this state machine.
