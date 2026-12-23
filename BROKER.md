@@ -240,3 +240,22 @@ results but do not preempt synchronous Security calls. The anonymous
 endpoint tests inject verification, not a live system service. This
 transport does not select policy, enforce operation order, sign or
 connect from the running app.
+
+### Read session (offline)
+
+ReadClient.connect takes the independently authorized local scope, actual
+Desk slice hash and installed broker pin. It is internal, not wired to
+launch. The caller still needs trusted policy loading, local code identity,
+lifecycle stops and a reviewed read-only display. Never copy rows to a
+persistent model. Clear on close and before each operation. A missing page
+is not an empty history. No overlap, automatic reconnect or fallback.
+
+One opening attempt: match challenge before signing, recheck after every
+await, allow at most 60 continuous seconds through local signing and start
+the 12-hour local display cap before sending proof. Broker independently
+enforces its deadlines. Local stop does not dismiss an in-progress system
+prompt. Late proof and history are discarded. A verified logout receipt
+acknowledges the operation, not continued session validity. Remote revocation
+cannot recall submitted data. Local clearing runs on the main actor on
+observed termination or expiry; not instant during suspension, nor evidence
+that the broker detects an idle policy change.
