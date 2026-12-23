@@ -153,7 +153,11 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         self.init { try await DeskTransport.send($0) }
     }
 
-    init(send: @escaping Send) {
+    private let sleepForIdle: @MainActor (Duration) async throws -> Void
+
+    init(sleepForIdle: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+         send: @escaping Send) {
+        self.sleepForIdle = sleepForIdle
         self.send = send
     }
 
@@ -648,8 +652,8 @@ extension DeskSession {
         guard !text.isEmpty, chatError == nil else { stopTyping(); return }
         if pulse.edit(at: .now) { enqueueTyping(true, target) }
         idle?.cancel()
-        idle = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+        idle = Task { [weak self, sleepForIdle] in
+            do { try await sleepForIdle(.seconds(3)) } catch { return }
             guard !Task.isCancelled, let self, self.destination == target,
                   self.pulse.stopIfIdle(at: .now) else { return }
             self.enqueueTyping(false, target)
