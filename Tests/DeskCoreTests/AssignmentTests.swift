@@ -41,3 +41,12 @@ private let canonical = #"{"scope":{"generation":"g","installation":"i","owner":
     #expect(!approved.verifies(consumer: raw, broker: approved))
     #expect(!approved.verifies(consumer: Data(canonical.utf8), broker: changed))
 }
+
+@Test func assignmentRejectsEquivalentInvalidIDs() throws {
+    // Swift compares the Kelvin sign equal to ASCII K, but only K is a valid ID.
+    let ascii = BrokerScope(installation: "i", generation: "g", owner: "K", pairs: pairs)
+    let invalid = BrokerScope(installation: "i", generation: "g", owner: "\u{212A}", pairs: pairs)
+    let raw = try #require(HistoryAssignment.encode(ascii))
+    #expect(!invalid.verifies(consumer: raw, broker: ascii))
+    #expect(!ascii.verifies(consumer: raw, broker: invalid))
+}

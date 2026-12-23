@@ -8,7 +8,7 @@ typealias BrokerScope = HistoryScope
 extension BrokerScope {
     /// Installer readback: neither artifact can substitute for original approval.
     func verifies(consumer: Data, broker: BrokerScope) -> Bool {
-        broker == self && HistoryAssignment.decode(consumer) == self
+        self.valid && broker.valid && broker == self && HistoryAssignment.decode(consumer) == self
     }
 }
 
