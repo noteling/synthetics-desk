@@ -10,8 +10,15 @@ final class BindingStore: EnrollmentStore {
     private let current: () -> SetupGrant?
     private let limit = 1_048_576
 
-    init(directory: Int32, current: @escaping () -> SetupGrant?) {
+    // Offline serial decision only. Never block the invalidation queue on IPC.
+    // Real transport must split staging and one-shot resume, retaining spent
+    // state and original deadlines across suspension.
+    private let authorizePublication: (SetupGrant, Data) -> Bool
+
+    init(directory: Int32, authorizePublication: @escaping (SetupGrant, Data) -> Bool,
+         current: @escaping () -> SetupGrant?) {
         self.directory = directory
+        self.authorizePublication = authorizePublication
         self.current = current
     }
 
@@ -77,7 +84,8 @@ final class BindingStore: EnrollmentStore {
         let staged = fchmod(fd, 0o600) == 0 && InstallPath.noExtendedACL(fd) &&
             bytes.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) } == bytes.count &&
             fsync(fd) == 0
-        guard close(fd) == 0, staged, matchesCurrent(grant), unexpired() else { return false }
+        guard close(fd) == 0, staged, authorizePublication(grant, b.publicKey),
+              matchesCurrent(grant), unexpired() else { return false }
         return renameatx_np(directory, name, directory, "binding", UInt32(RENAME_EXCL)) == 0
     }
 }
