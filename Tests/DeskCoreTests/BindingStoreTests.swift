@@ -152,3 +152,28 @@ private func fixture(_ body: (Int32, URL) throws -> Void) throws {
         #expect(!restarted.commitIfCurrent(grant, binding: b, unexpired: { true }))
     }
 }
+
+@Test func grantReadbackRequiresValidScope() throws {
+    func scoped(_ owner: String) -> SetupGrant {
+        let s = BrokerScope(installation: "i", generation: "g", owner: owner,
+                            pairs: [.init(home: "h", employee: "e")])
+        return SetupGrant(scope: s, setupPeer: grant.setupPeer, deskPeer: grant.deskPeer,
+                          transaction: grant.transaction)
+    }
+    let approved = scoped("K"), invalid = scoped("\u{212A}")
+    try #require(approved.scope.valid && !invalid.scope.valid)
+    for changedAt in [1, 2] {
+        try fixture { fd, _ in
+            var count = 0
+            let store = BindingStore(directory: fd) {
+                count += 1
+                return count == changedAt ? invalid : approved
+            }
+            let original = binding()
+            let b = DeskBinding(scope: approved.scope, publicKey: original.publicKey,
+                                wrapped: original.wrapped, peer: approved.deskPeer)
+            #expect(!store.commitIfCurrent(approved, binding: b, unexpired: { true }))
+            #expect(store.load() == nil)
+        }
+    }
+}
