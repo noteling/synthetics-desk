@@ -12,7 +12,9 @@ final class WorkerBind {
         case fresh
         case provisional(AnyObject, Data)
         case bound(AnyObject, SetupGrant, BrokerEnroll)
-        case publishing(SetupGrant)
+        case staging(AnyObject, SetupGrant)
+        case waiting(AnyObject, SetupGrant)
+        case resuming(AnyObject, SetupGrant)
         case closed
     }
     private let lock = NSLock()
@@ -35,11 +37,30 @@ final class WorkerBind {
         self.now = now
     }
 
-    func invalidate() { lock.withLock { state = .closed } }
+    private var pending: BrokerEnroll.Pending?
+
+    deinit { pending?.discard() }
+
+    // A closed state consumes any suspended file exactly once. Never do
+    // cleanup IO under the lock. During stage/resume the IO caller owns it.
+    private func transition<T>(_ body: () -> T) -> T {
+        lock.lock()
+        let result = body()
+        var abandoned: BrokerEnroll.Pending?
+        if case .closed = state {
+            abandoned = pending
+            pending = nil
+        }
+        lock.unlock()
+        abandoned?.discard()
+        return result
+    }
+
+    func invalidate() { transition { state = .closed } }
 
     func propose(_ connection: AnyObject, peer: () -> Data?) -> Data? {
         let verified = peer()
-        return lock.withLock {
+        return transition {
             guard case .fresh = state, connection !== installer,
                   verified == setup, setup.count == 20, hash.count == 20,
                   desk.count == 20, transaction.count == 32, scope.valid,
@@ -54,7 +75,7 @@ final class WorkerBind {
     /// Send the returned challenge only to the provisional connection.
     func confirm(_ connection: AnyObject, echo: Data, peer: () -> Data?) -> Data? {
         let verified = peer()
-        return lock.withLock {
+        return transition {
             guard case let .provisional(client, nonce) = state,
                   connection === installer, verified == hash, echo == nonce,
                   now() < deadline else { state = .closed; return nil }
@@ -69,26 +90,63 @@ final class WorkerBind {
     /// Local liveness for BindingStore.current, NOT final installer approval.
     func current() -> SetupGrant? {
         lock.withLock {
-            guard case let .publishing(grant) = state, now() < deadline else { return nil }
-            return grant
+            switch state {
+            case let .staging(_, grant), let .waiting(_, grant), let .resuming(_, grant):
+                return now() < deadline ? grant : nil
+            default: return nil
+            }
         }
     }
 
-    /// Run off the invalidation queue. Transfer the one session under lock;
-    /// neither signature verification nor staging nor installer I/O holds it.
-    /// False after handoff is inconclusive: reconcile, never retry.
-    func finish(_ connection: AnyObject, peer: () -> Data?, result: TouchEnrollment,
-                store: any EnrollmentStore) -> Bool {
+    struct Request {
+        let grant: SetupGrant
+        let publicKey: Data
+    }
+
+    /// Stage off queue. Send only the request on the original installer
+    /// channel. Keep the directory descriptor alive through cleanup.
+    func stage(_ connection: AnyObject, peer: () -> Data?, result: TouchEnrollment,
+               store: BindingStore) -> Request? {
         let verified = peer()
-        let session: BrokerEnroll? = lock.withLock {
+        let session: BrokerEnroll? = transition {
             guard case let .bound(client, grant, session) = state,
                   connection === client, verified == setup else { state = .closed; return nil }
-            state = .publishing(grant)
+            state = .staging(client, grant)
             return session
         }
-        guard let session else { return false }
+        guard let session,
+              let file = session.stage(current(), result: result, store: store)
+        else { invalidate(); return nil }
+        return transition {
+            pending = file
+            guard case let .staging(client, grant) = state,
+                  now() < deadline else { state = .closed; return nil }
+            state = .waiting(client, grant)
+            return Request(grant: grant, publicKey: file.publicKey)
+        }
+    }
+
+    /// Only an affirmative final installer decision. All other outcomes
+    /// invalidate. False after handoff is inconclusive; reconcile, never retry.
+    func approve(_ connection: AnyObject, peer: () -> Data?, grant: SetupGrant,
+                 publicKey: Data) -> Bool {
+        let verified = peer()
+        let file: BrokerEnroll.Pending? = transition {
+            guard case let .waiting(client, expected) = state, let file = pending,
+                  connection === installer, verified == hash,
+                  grant.scope.valid, grant == expected, publicKey == file.publicKey,
+                  now() < deadline else { state = .closed; return nil }
+            pending = nil
+            state = .resuming(client, expected)
+            return file
+        }
+        guard let file else { return false }
         defer { invalidate() }
-        // current() checks the original deadline before proof validation.
-        return session.finish(current(), result: result, store: store)
+        return file.resume { rename in
+            lock.withLock {
+                guard case .resuming = state, now() < deadline else { return false }
+                return rename()
+            }
+        }
     }
 }

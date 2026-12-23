@@ -306,19 +306,22 @@ description, PID, copied message or client-supplied hash as identity.
   Setup echoes it on its original authenticated installer channel.
 * Only the installer can confirm over the private worker channel. Deliver
   the resulting enrollment challenge only to the retained setup connection.
-* finish accepts the proof once on that same connection. Wire current to
-  the store for local liveness; this does NOT replace final installer
-  authorization after staging. Never block a receive/invalidation queue
-  waiting for authorization. Invalidate on either disconnect, cancellation,
-  malformed traffic or timeout. Reconcile uncertain publication via
-  protected state; don't retry.
+* stage accepts the proof once on that same connection. Use a store with
+  synchronous authorization disabled and current wired to the worker via
+  weak capture. Keep the pinned directory open through all cleanup, including
+  outstanding IO after invalidation. Send the returned grant and public key
+  only on the original installer channel. This is NOT approval.
+* Only on final affirmative installer response, call approve with its exact
+  grant and public key. Never block a receive/invalidation queue waiting
+  for authorization. Invalidate on either disconnect, cancellation, denial,
+  malformed traffic or timeout. Invalidation before the publication lock
+  wins; once publication wins, cancellation cannot roll it back. Reconcile
+  uncertain publication via protected state; don't retry.
 
-No endpoint, IPC adapter, real peer checks, installer authority, persistent
-writes or activation added by this layer.
-
-PeerPin rejects UID 0. This design has not established an installer
-identity compatible with that rule. Resolve the installer peer policy
-before transport integration; do not relax the general pin.
+Offline scratch stores only. No endpoint, IPC adapter, real peer checks,
+installer authority or activation. Plan for a separately provisioned non-root
+installer with exact PeerPin; provisioning and cross-account communication
+remain unverified. Do not relax the general pin.
 
 ### Independent consumer assignment (offline codec)
 
