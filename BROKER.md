@@ -214,9 +214,32 @@ The installer must irrevocably spend the specific admin authorization
 before releasing one connection-bound SetupGrant. Use a fresh random
 32-byte transaction per decision. Never restore grants after restart,
 reissue on timeout or allow another connection to claim the transaction.
-Cancellation before the final serialized grant/deadline check prevents
-publication; after that decision treat a missing receipt as inconclusive.
-Reconcile protected state rather than automatically retrying.
+After successful staging and close, BindingStore asks once for permission
+to publish that exact grant and public key. Order cancellation and approval
+on the installer queue. Cancellation first prevents approval; approval first
+is irreversible but does not guarantee publication. The worker still checks
+its live grant and deadline before exclusive rename. Missing reply or receipt
+means unknown: fence the worker and reconcile protected state, never retry.
+
+The synchronous callback is for offline decisions only. The suspended
+path uses BrokerEnroll.stage instead of finish. On the serial worker queue,
+retain one Pending and request approval for exactly its grant and publicKey
+over the original verified installer channel. Never hold a lock or block
+invalidation waiting for approval. Supply a denying synchronous callback.
+Pending holds a duplicated directory descriptor, the original challenge
+deadline, and the store (so avoid a cycle via its current callback).
+Discard on denial, ambiguity or teardown; invalidate worker authorization
+independently. Neither a challenge nor a setup echo authorizes publication.
+
+Only on a matched affirmative reply, consume Pending via resume once.
+It checks directory and current grant before entering a trusted local gate.
+The gate must serialize worker liveness and original transaction deadline
+with publication against invalidation: refuse without invoking its closure,
+or invoke once under lock and return its result. Inside, recheck original
+challenge expiry and exclusively rename; do not reacquire the worker lock
+via current. No IPC in the gate. The worker gate, peer verification and
+reply matching must be integrated separately before use. The read-only
+broker explicitly denies publication.
 
 BindingStore adds a second barrier in the protected directory. After
 validation and before staging, create an exclusive spent marker named
@@ -318,3 +341,49 @@ never regenerate it from installed state. Reject literal collisions between
 the state and executable paths. This does not check filesystem aliases,
 install paths, signatures, ownership, generation freshness or authorization.
 No file writes, worker launch, enrollment or activation.
+
+### Installer prompt lifetime (offline)
+
+InstallDecision belongs to the installer, not the broker or setup client.
+Construct once on the installer queue after independently validating the
+release, generation, setup and Desk slices and pinning the setup connection.
+Display the exact immutable service scope from this instance. Route only the
+fresh local prompt callback to respond; invalidate on disconnect, changed
+pins or cancellation. Keep the original continuous deadline. A transaction
+is a record identifier, never authority.
+
+A positive prompt starts retirement, not enrollment. Persist the transaction
+exclusively in protected installer state and sync off queue. Return only
+to that same ticket on the original queue; pass nil on error or uncertainty.
+RetirementRecord.persist takes a copied transaction and a borrowed, independently
+pinned installer directory FD (trusted installer UID, private 0700, ACL-free).
+It exclusively creates an empty marker named by transaction digest, syncs the
+file and directory, and returns an in-memory receipt for that transaction only.
+A failed sync leaves the marker in place. Use the default sync in integration;
+the override is for fault injection. Do not read markers as authority.
+Only one successful finish may hand off immediately to the
+worker bootstrap phase on that queue. Transfer cancellation tracking and
+the original deadline with that transition. Never reconstruct from disk.
+Scratch-tested only. Still requires trusted installer launch and path acquisition,
+power-loss durability and rollback review, and a separate publication decision
+record for reconciliation. No real prompt, worker bootstrap, IPC or activation.
+
+### Installer side of worker binding (offline)
+
+Retain the original pinned setup connection object in InstallDecision.
+On successful retirement, use the returned Bootstrap immediately to
+initialize one dedicated worker with its immutable fields, including the
+unchanged deadline (not a fresh timeout). Keep the object installer-local,
+on the same serial queue. Tie both connections and cancellation to that
+same decision until teardown. On invalidation, timeout or malformed input,
+cancel the decision, close the private channel and fence the worker.
+No blocking work or reentrant callbacks on this queue.
+
+Pass the original setup connection and the hash independently verified on
+its incoming message to echo. Forward the result immediately and once on
+that transaction's private pinned worker channel. The worker must check
+the nonce against its own provisional setup connection. A nil result burns
+the attempt. confirmed means only that the installer accepted the echo and
+has not observed cancellation or expiry; it establishes neither worker
+acceptance nor final permission to publish. No IPC, launch, installer
+identity policy, publication record or activation here.

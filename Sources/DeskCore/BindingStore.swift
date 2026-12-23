@@ -10,12 +10,18 @@ final class BindingStore: EnrollmentStore {
     private let current: () -> SetupGrant?
     private let limit = 1_048_576
 
-    init(directory: Int32, current: @escaping () -> SetupGrant?) {
+    // Offline serial decision only. Never block the invalidation queue on IPC.
+    // Used by synchronous commit only; suspended callers supply a final gate.
+    private let authorizePublication: (SetupGrant, Data) -> Bool
+
+    init(directory: Int32, authorizePublication: @escaping (SetupGrant, Data) -> Bool,
+         current: @escaping () -> SetupGrant?) {
         self.directory = directory
+        self.authorizePublication = authorizePublication
         self.current = current
     }
 
-    private var trusted: Bool {
+    private static func trusted(_ directory: Int32) -> Bool {
         var s = stat()
         return fstat(directory, &s) == 0 && s.st_uid == geteuid() &&
             s.st_mode == S_IFDIR | 0o700 && InstallPath.noExtendedACL(directory)
@@ -33,7 +39,7 @@ final class BindingStore: EnrollmentStore {
 
     // Caller must still match against independent current policy and live peer.
     func load() -> DeskBinding? {
-        guard trusted else { return nil }
+        guard Self.trusted(directory) else { return nil }
         let fd = openat(directory, "binding", O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
@@ -67,17 +73,72 @@ final class BindingStore: EnrollmentStore {
     }
 
     func commitIfCurrent(_ grant: SetupGrant, binding b: DeskBinding, unexpired: () -> Bool) -> Bool {
-        guard trusted, grant.scope.valid, grant.setupPeer.count == 20, grant.scope == b.scope, grant.deskPeer == b.peer,
+        guard let file = stage(grant, binding: b, unexpired: unexpired),
+              authorizePublication(grant, b.publicKey) else { return false }
+        return file.resume(unexpired: { true }) { unexpired() && $0() }
+    }
+
+    // Hold the original directory across suspension even after bootstrap
+    // closes its borrowed descriptor. Cleanup never removes the spent marker.
+    final class Staged {
+        private var pin: Int32?
+        private let name: String
+        private let live: () -> Bool
+
+        fileprivate init(_ pin: Int32, _ name: String, live: @escaping () -> Bool) {
+            self.pin = pin
+            self.name = name
+            self.live = live
+        }
+
+        deinit { discard() }
+
+        private func cleanup(_ fd: Int32) {
+            unlinkat(fd, name, 0)
+            close(fd)
+        }
+
+        func discard() {
+            guard let fd = pin else { return }
+            pin = nil
+            cleanup(fd)
+        }
+
+        func resume(unexpired: @escaping () -> Bool, gate: (() -> Bool) -> Bool) -> Bool {
+            guard let fd = pin else { return false }
+            pin = nil
+            defer { cleanup(fd) }
+            // current may acquire the worker lock. Never call it inside gate.
+            guard BindingStore.trusted(fd), live() else { return false }
+            var attempted = false
+            var published = false
+            let accepted = gate {
+                guard !attempted else { return false }
+                attempted = true
+                guard unexpired() else { return false }
+                published = renameatx_np(fd, name, fd, "binding", UInt32(RENAME_EXCL)) == 0
+                return published
+            }
+            return accepted && published
+        }
+    }
+
+    func stage(_ grant: SetupGrant, binding b: DeskBinding, unexpired: () -> Bool) -> Staged? {
+        guard Self.trusted(directory), grant.scope.valid, grant.setupPeer.count == 20, grant.scope == b.scope, grant.deskPeer == b.peer,
               let bytes = encode(b), matchesCurrent(grant), unexpired(),
-              spend(grant.transaction) else { return false }
+              spend(grant.transaction) else { return nil }
         let name = "pending-" + UUID().uuidString
         let fd = openat(directory, name, O_WRONLY | O_CLOEXEC | O_NOFOLLOW | O_CREAT | O_EXCL, 0o600)
-        guard fd >= 0 else { return false }
-        defer { unlinkat(directory, name, 0) }
+        guard fd >= 0 else { return nil }
+        var transferred = false
+        defer { if !transferred { unlinkat(directory, name, 0) } }
         let staged = fchmod(fd, 0o600) == 0 && InstallPath.noExtendedACL(fd) &&
             bytes.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) } == bytes.count &&
             fsync(fd) == 0
-        guard close(fd) == 0, staged, matchesCurrent(grant), unexpired() else { return false }
-        return renameatx_np(directory, name, directory, "binding", UInt32(RENAME_EXCL)) == 0
+        guard close(fd) == 0, staged else { return nil }
+        let pin = fcntl(directory, F_DUPFD_CLOEXEC, 0)
+        guard pin >= 0 else { return nil }
+        transferred = true
+        return Staged(pin, name) { self.matchesCurrent(grant) }
     }
 }

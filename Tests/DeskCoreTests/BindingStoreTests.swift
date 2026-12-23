@@ -26,12 +26,12 @@ private func fixture(_ body: (Int32, URL) throws -> Void) throws {
 @Test func bindingStorePublish() throws {
     try fixture { fd, path in
         let b = binding()
-        let store = BindingStore(directory: fd) { grant }
+        let store = BindingStore(directory: fd, authorizePublication: { _, _ in true }) { grant }
         #expect(store.load() == nil)
         #expect(store.commitIfCurrent(grant, binding: b, unexpired: { true }))
-        let fresh = BindingStore(directory: fd) { nil }
+        let fresh = BindingStore(directory: fd, authorizePublication: { _, _ in true }) { nil }
         #expect(fresh.load() == b)
-        #expect(!BindingStore(directory: fd) { grant }.commitIfCurrent(grant, binding: binding(), unexpired: { true }))
+        #expect(!BindingStore(directory: fd, authorizePublication: { _, _ in true }) { grant }.commitIfCurrent(grant, binding: binding(), unexpired: { true }))
         #expect(store.load() == b)
         try #require(chmod(path.path, 0o644) == 0)
         #expect(store.load() == nil)
@@ -51,12 +51,12 @@ private func fixture(_ body: (Int32, URL) throws -> Void) throws {
         let b = binding()
         let changed = SetupGrant(scope: scope, setupPeer: grant.setupPeer,
                                  deskPeer: grant.deskPeer, transaction: Data(repeating: 5, count: 32))
-        let store = BindingStore(directory: fd) { grant }
+        let store = BindingStore(directory: fd, authorizePublication: { _, _ in true }) { grant }
         #expect(!store.commitIfCurrent(changed, binding: b, unexpired: { true }))
         #expect(!store.commitIfCurrent(grant, binding: binding(grant.setupPeer), unexpired: { true }))
         #expect(!store.commitIfCurrent(grant, binding: binding(blob: Data()), unexpired: { true }))
         #expect(!store.commitIfCurrent(grant, binding: binding(blob: Data(count: 1048576)), unexpired: { true }))
-        #expect(!BindingStore(directory: fd) { nil }.commitIfCurrent(grant, binding: b, unexpired: { true }))
+        #expect(!BindingStore(directory: fd, authorizePublication: { _, _ in true }) { nil }.commitIfCurrent(grant, binding: b, unexpired: { true }))
         #expect(fchmod(fd, 0o755) == 0)
         #expect(!store.commitIfCurrent(grant, binding: b, unexpired: { true }))
         #expect(fchmod(fd, 0o700) == 0)
@@ -72,7 +72,7 @@ private func fixture(_ body: (Int32, URL) throws -> Void) throws {
 @Test func bindingStoreExact() throws {
     try fixture { fd, path in
         let b = binding()
-        let store = BindingStore(directory: fd) { grant }
+        let store = BindingStore(directory: fd, authorizePublication: { _, _ in true }) { grant }
         let other = BrokerScope(installation: "i", generation: "old", owner: "o", pairs: scope.pairs)
         #expect(!store.commitIfCurrent(grant, binding: DeskBinding(scope: other, publicKey: b.publicKey,
                                                                    wrapped: b.wrapped, peer: b.peer), unexpired: { true }))
@@ -93,7 +93,7 @@ private func fixture(_ body: (Int32, URL) throws -> Void) throws {
         let key = P256.Signing.PrivateKey()
         let result = TouchEnrollment(wrapped: Data([1]), publicKey: key.publicKey.x963Representation,
                                      proof: try key.signature(for: challenge).derRepresentation)
-        let store = BindingStore(directory: fd) {
+        let store = BindingStore(directory: fd, authorizePublication: { _, _ in true }) {
             time += .seconds(60) // grant still matches but staging ran past deadline
             return grant
         }
@@ -105,7 +105,7 @@ private func fixture(_ body: (Int32, URL) throws -> Void) throws {
 
 @Test func bindingStoreACL() throws {
     try fixture { fd, path in
-        let store = BindingStore(directory: fd) { grant }
+        let store = BindingStore(directory: fd, authorizePublication: { _, _ in true }) { grant }
         try #require(store.commitIfCurrent(grant, binding: binding(), unexpired: { true }))
         try #require(store.load() != nil)
         // Add a restrictive ACE to the disposable file only, preserving 0600.
@@ -124,31 +124,31 @@ private func fixture(_ body: (Int32, URL) throws -> Void) throws {
 @Test func bindingStoreSpent() throws {
     try fixture { fd, path in
         let b = binding()
-        let store = BindingStore(directory: fd) { grant }
+        let store = BindingStore(directory: fd, authorizePublication: { _, _ in true }) { grant }
         // An existing target prevents publication after the authorization decision.
         try Data().write(to: path)
         #expect(!store.commitIfCurrent(grant, binding: b, unexpired: { true }))
         try FileManager.default.removeItem(at: path)
-        let restarted = BindingStore(directory: fd) { grant }
+        let restarted = BindingStore(directory: fd, authorizePublication: { _, _ in true }) { grant }
         #expect(!restarted.commitIfCurrent(grant, binding: b, unexpired: { true }))
         #expect(restarted.load() == nil)
         let next = SetupGrant(scope: scope, setupPeer: grant.setupPeer,
                               deskPeer: grant.deskPeer, transaction: Data(repeating: 7, count: 32))
-        #expect(BindingStore(directory: fd) { next }.commitIfCurrent(next, binding: b, unexpired: { true }))
+        #expect(BindingStore(directory: fd, authorizePublication: { _, _ in true }) { next }.commitIfCurrent(next, binding: b, unexpired: { true }))
     }
 }
 
 @Test func bindingStoreRevokedDuringCommit() throws {
     try fixture { fd, _ in
         var live = true
-        let store = BindingStore(directory: fd) {
+        let store = BindingStore(directory: fd, authorizePublication: { _, _ in true }) {
             defer { live = false }
             return live ? grant : nil
         }
         let b = binding()
         #expect(!store.commitIfCurrent(grant, binding: b, unexpired: { true }))
         #expect(store.load() == nil)
-        let restarted = BindingStore(directory: fd) { grant }
+        let restarted = BindingStore(directory: fd, authorizePublication: { _, _ in true }) { grant }
         #expect(!restarted.commitIfCurrent(grant, binding: b, unexpired: { true }))
     }
 }
@@ -165,7 +165,7 @@ private func fixture(_ body: (Int32, URL) throws -> Void) throws {
     for changedAt in [1, 2] {
         try fixture { fd, _ in
             var count = 0
-            let store = BindingStore(directory: fd) {
+            let store = BindingStore(directory: fd, authorizePublication: { _, _ in true }) {
                 count += 1
                 return count == changedAt ? invalid : approved
             }
@@ -174,6 +174,104 @@ private func fixture(_ body: (Int32, URL) throws -> Void) throws {
                                 wrapped: original.wrapped, peer: approved.deskPeer)
             #expect(!store.commitIfCurrent(approved, binding: b, unexpired: { true }))
             #expect(store.load() == nil)
+        }
+    }
+}
+
+@Test func publicationGate() throws {
+    for outcome in ["deny", "disconnect", "expired", "allow"] {
+        try fixture { fd, path in
+            var calls = 0
+            var live: SetupGrant? = grant
+            var valid = true
+            let b = binding()
+            let store = BindingStore(directory: fd, authorizePublication: { received, key in
+                calls += 1
+                #expect(received == grant && key == b.publicKey)
+                let names = (try? FileManager.default.contentsOfDirectory(atPath: path.deletingLastPathComponent().path)) ?? []
+                #expect(names.filter { $0.hasPrefix("pending-") }.count == 1)
+                #expect(!names.contains("binding"))
+                if outcome == "disconnect" { live = nil }
+                if outcome == "expired" { valid = false }
+                return outcome != "deny"
+            }, current: { live })
+            #expect(!store.commitIfCurrent(grant, binding: binding(blob: Data()), unexpired: { true }))
+            #expect(calls == 0)
+            let ok = store.commitIfCurrent(grant, binding: b, unexpired: { valid })
+            #expect(ok == (outcome == "allow"))
+            #expect((store.load()?.publicKey == b.publicKey) == ok)
+            live = grant
+            valid = true
+            #expect(!store.commitIfCurrent(grant, binding: b, unexpired: { true }))
+            #expect(calls == 1)
+        }
+    }
+}
+
+@Test func suspendedPublication() throws {
+    for outcome in ["allow", "cancel", "abandon", "expired", "stale", "mode", "deny", "skip", "exists", "badProof"] {
+        try fixture { fd, path in
+            var time = ContinuousClock.now
+            let attempt = BrokerEnroll(now: { time })
+            let challenge = try #require(attempt.begin(grant))
+            let key = P256.Signing.PrivateKey()
+            let result = TouchEnrollment(wrapped: Data([1]), publicKey: key.publicKey.x963Representation,
+                proof: try key.signature(for: outcome == "badProof" ? Data() : challenge).derRepresentation)
+            var live: SetupGrant? = grant
+            var inside = false
+            let borrowed = dup(fd)
+            try #require(borrowed >= 0)
+            let store = BindingStore(directory: borrowed, authorizePublication: { _, _ in
+                Issue.record("unexpected synchronous approval")
+                return false
+            }) {
+                #expect(!inside)
+                return live
+            }
+            var pending = attempt.stage(grant, result: result, store: store)
+            close(borrowed)
+            let reader = BindingStore(directory: fd, authorizePublication: { _, _ in true }) { grant }
+            #expect(attempt.stage(grant, result: result, store: reader) == nil)
+            func names() throws -> [String] {
+                try FileManager.default.contentsOfDirectory(atPath: path.deletingLastPathComponent().path)
+            }
+            if outcome == "badProof" {
+                #expect(pending == nil)
+                #expect(try names().isEmpty)
+                return
+            }
+            try #require(pending?.grant == grant && pending?.publicKey == result.publicKey)
+            #expect(try names().filter { $0.hasPrefix("pending-") }.count == 1)
+            #expect(reader.load() == nil)
+            if outcome == "cancel" { pending?.discard() }
+            if outcome == "abandon" { pending = nil }
+            if outcome == "stale" { live = nil }
+            if outcome == "mode" { try #require(fchmod(fd, 0o755) == 0) }
+            if outcome == "exists" { try Data([7]).write(to: path) }
+            var calls = 0
+            let ok = pending?.resume { publish in
+                calls += 1
+                inside = true
+                defer { inside = false }
+                if outcome == "expired" { time += .seconds(60) }
+                if outcome == "deny" { return false }
+                if outcome == "skip" { return true }
+                #expect(pending?.resume { $0() } == false)
+                if outcome == "exists" {
+                    #expect(!publish())
+                    #expect((try? Data(contentsOf: path)) == Data([7]))
+                    #expect(unlink(path.path) == 0)
+                }
+                return publish()
+            } ?? false
+            #expect(calls == (["cancel", "abandon", "stale", "mode"].contains(outcome) ? 0 : 1))
+            #expect(ok == (outcome == "allow"))
+            try #require(fchmod(fd, 0o700) == 0)
+            live = grant
+            #expect(pending?.resume { $0() } != true)
+            #expect((reader.load()?.publicKey == result.publicKey) == ok)
+            #expect(try !names().contains { $0.hasPrefix("pending-") })
+            #expect(!reader.commitIfCurrent(grant, binding: binding(), unexpired: { true }))
         }
     }
 }

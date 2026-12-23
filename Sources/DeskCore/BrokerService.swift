@@ -18,7 +18,7 @@ struct BrokerService {
     private func binding() -> DeskBinding? {
         guard let fd = InstallPath.acquire(state, .state, service: consumer.uid) else { return nil }
         defer { close(fd) }
-        return BindingStore(directory: fd, current: { nil }).load()
+        return BindingStore(directory: fd, authorizePublication: { _, _ in false }, current: { nil }).load()
     }
 
     func listener() -> BrokerListener? {
