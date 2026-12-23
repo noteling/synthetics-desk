@@ -281,3 +281,14 @@ policy first and call approved.verifies(consumer:broker:) with raw consumer
 bytes and that validated service scope. A match only establishes scope
 agreement, not authorization, file provenance, freshness or pin validity.
 No path loader, installer, or activation here; the child still denies.
+
+### Installer policy preparation (offline)
+
+InstallPolicy takes the independently approved BrokerService (including
+absolute paths, UIDs and release hashes). It builds both canonical files
+and checks the broker decode under the intended service UID. Keep this
+pair from the original approval for byte-for-byte readback of both files;
+never regenerate it from installed state. Reject literal collisions between
+the state and executable paths. This does not check filesystem aliases,
+install paths, signatures, ownership, generation freshness or authorization.
+No file writes, worker launch, enrollment or activation.
