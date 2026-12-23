@@ -271,28 +271,6 @@ writer or projection is connected; no history can be served. No broker launch
 configuration, signing or installation is supplied by this build. Never install
 a development build or substitute ConsumerFixture for a pinned executable.
 
-### Independent consumer assignment (offline codec)
-
-The trusted installer encodes the originally approved scope separately
-as HistoryAssignment, not by extracting it from a broker file or request.
-Canonical sorted JSON as above (65536 bytes max): only scope and integer
-version 1. The pair array order matters. For readback, validate broker
-policy first and call approved.verifies(consumer:broker:) with raw consumer
-bytes and that validated service scope. A match only establishes scope
-agreement, not authorization, file provenance, freshness or pin validity.
-No path loader, installer, or activation here; the child still denies.
-
-### Installer policy preparation (offline)
-
-InstallPolicy takes the independently approved BrokerService (including
-absolute paths, UIDs and release hashes). It builds both canonical files
-and checks the broker decode under the intended service UID. Keep this
-pair from the original approval for byte-for-byte readback of both files;
-never regenerate it from installed state. Reject literal collisions between
-the state and executable paths. This does not check filesystem aliases,
-install paths, signatures, ownership, generation freshness or authorization.
-No file writes, worker launch, enrollment or activation.
-
 ### Worker-side setup binding (offline state only)
 
 WorkerBind is per retired transaction, not a listener. Bootstrap the original
@@ -318,3 +296,25 @@ writes or activation added by this layer.
 PeerPin rejects UID 0. This design has not established an installer
 identity compatible with that rule. Resolve the installer peer policy
 before transport integration; do not relax the general pin.
+
+### Independent consumer assignment (offline codec)
+
+The trusted installer encodes the originally approved scope separately
+as HistoryAssignment, not by extracting it from a broker file or request.
+Canonical sorted JSON as above (65536 bytes max): only scope and integer
+version 1. The pair array order matters. For readback, validate broker
+policy first and call approved.verifies(consumer:broker:) with raw consumer
+bytes and that validated service scope. A match only establishes scope
+agreement, not authorization, file provenance, freshness or pin validity.
+No path loader, installer, or activation here; the child still denies.
+
+### Installer policy preparation (offline)
+
+InstallPolicy takes the independently approved BrokerService (including
+absolute paths, UIDs and release hashes). It builds both canonical files
+and checks the broker decode under the intended service UID. Keep this
+pair from the original approval for byte-for-byte readback of both files;
+never regenerate it from installed state. Reject literal collisions between
+the state and executable paths. This does not check filesystem aliases,
+install paths, signatures, ownership, generation freshness or authorization.
+No file writes, worker launch, enrollment or activation.
