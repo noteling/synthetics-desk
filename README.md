@@ -71,6 +71,10 @@ swift run SyntheticsDesk
 Use `./test.sh`, not plain `swift test`: standalone Command Line Tools may
 need its extra Swift Testing framework search paths.
 
+With full Xcode and the iOS Simulator SDK, run `./test-ios-core.sh` to
+compile DeskCore and its bundled fixtures for the iOS 17 simulator. This
+does not boot a simulator or build the macOS app for iOS.
+
 Choose **Try sample → Admin → Worth noticing → Explore sample tags** for a separate
 [read-only example](TAGGING.md) of notices and optional questions.
 
