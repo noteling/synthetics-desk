@@ -96,3 +96,26 @@ private func snapshot(_ team: String) throws -> Inbox {
     #expect(rows[1].questions.map(\.title) == ["Ship?"])
     #expect(inbox.remainingNeeds.map(\.title) == ["When?"])
 }
+
+@Test func selectedShelfWarning() throws {
+    func read(_ team: String, marker: String = #""questions_incomplete":true,"#) throws -> Inbox {
+        let body = """
+        {\(marker)"needs_you":[],"worth_noticing":[],"blockers":[],"you_could":[],"team":\(team)}
+        """
+        return try JSONDecoder().decode(Inbox.self, from: Data(body.utf8)).validated()
+    }
+    let inbox = try read(#"""
+    [{"employee_id":"a","employee":"Alex","state":"waiting","questions_state":"refused"},
+     {"employee_id":"b","employee":"Alex","state":"waiting","questions_state":"ok","needs_count":0},
+     {"employee_id":"c","employee":"Cam","state":"waiting","questions_state":"error"},
+     {"employee_id":"d","employee":"Dev","state":"waiting","questions_state":"not_shared"},
+     {"employee_id":"e","employee":"Eli","state":"waiting","questions_state":"partial"}]
+    """#)
+    #expect(inbox.shelfWarning(for: "a") == "Couldn’t read Alex’s questions · Access refused")
+    #expect(inbox.shelfWarning(for: "b") == nil)
+    #expect(inbox.shelfWarning(for: "c") == "Couldn’t read Cam’s questions")
+    #expect(inbox.shelfWarning(for: "d") == "Dev’s questions aren’t shared")
+    #expect(inbox.shelfWarning(for: "e") == "Questions may be incomplete")
+    #expect(inbox.shelfWarning(for: "missing") == "Questions may be incomplete")
+    #expect(try read("null", marker: "").shelfWarning(for: "a") == nil)
+}
