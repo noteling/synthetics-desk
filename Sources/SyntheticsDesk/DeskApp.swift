@@ -31,7 +31,7 @@ struct DeskApp: App {
 }
 
 private struct DeskView: View {
-    @State private var desk = DeskSession()
+    @State private var desk = DeskSession(store: KeychainStore())
     @State private var port = "8766"
     @FocusState private var enteringCode: Bool
     @State private var code = ""
@@ -142,9 +142,12 @@ private struct DeskView: View {
                     } else {
                         if let sent = desk.outgoing { SubmissionView(desk: desk, sent: sent) }
                         ContentUnavailableView {
-                            Label(desk.chatError?.description ?? "Opening chat…", systemImage: "bubble.left")
+                            Label(desk.unreachable ? "Waiting for your desk on this Mac…"
+                                      : desk.chatError?.description ?? "Opening chat…", systemImage: "bubble.left")
                         } description: {
-                            Text("Choose Refresh to reload chat or Admin to check your inbox.")
+                            Text(desk.unreachable
+                                 ? "You’re still connected. Chat opens when the desk service answers; you won’t need a new code."
+                                 : "Choose Refresh to reload chat or Admin to check your inbox.")
                         }
                     }
                 }.task(id: phase) {
@@ -159,7 +162,7 @@ private struct DeskView: View {
                         do { try await Task.sleep(for: .seconds(2)) } catch { return }
                         // Stop scheduling on blur, but let an in-flight request
                         // finish: URL cancellation would look like a read failure.
-                        await Task { await desk.chatRead(.poll) }.value
+                        await Task { await desk.pollChat() }.value
                     }
                 }
             } else if let title = desk.placeholder {
@@ -170,13 +173,14 @@ private struct DeskView: View {
                         Text(inbox.freshness())
                         Text("Team summary unavailable")
                     } else if !desk.paired && !desk.busy {
-                        Text("Check the port matches your trusted Answer Desk on this Mac. Enter your one-time code within five minutes and press Return. One code connects all your employees.")
+                        Text("Check the port matches your trusted Answer Desk on this Mac. Enter your one-time code within five minutes and press Return. One code connects all your employees, and Desk stays connected after you quit.")
                     }
                 }
             } else if let inbox = desk.inbox {
                 InboxView(inbox: inbox, sample: nil, desk: desk)
             }
         }
+        .task { await desk.resume() }
         // A fresh presentation per editor, independent of the pin/list scroll
         // position. Only explicit editor actions may discard an uncertain retry.
         .sheet(item: .constant(desk.editor)) { editor in

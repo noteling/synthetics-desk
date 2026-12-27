@@ -11,8 +11,13 @@ the conversation open in front to see replies.
 The app doesn't start a server or issue codes. The owner needs to set up
 [Answer Desk](https://github.com/noteling/synthetic/blob/main/docs/answer-desk.md)
 with direct chat first, then run `answer-desk pair` in their own terminal
-(with `--human ID` for multiple owners). Keep the code private. Quitting
-requires a fresh code next time.
+(with `--human ID` for multiple owners). Keep the code private.
+
+You connect once. After that Desk reopens into Chat without a code, also
+the next day. You need a new code only after **Disconnect**, after 30 days
+without using Desk, after updating the app, or when the owner ends
+sessions or changes the setup. The Answer Desk service still has to be
+running: if it isn't, Desk says it's waiting and opens Chat when it answers.
 
 ## Install
 
@@ -93,10 +98,24 @@ Admin shows a **Needs you** count only when the server confirms a successful
 read and the count matches the listed questions. Suggestions don’t count.
 Older servers can still list questions without confirming the count.
 If some reads fail, the other available questions stay visible. A rejected read (4xx) or
-malformed snapshot clears the inbox. **Disconnect** or quitting
-forgets the session locally; use the engine’s `answer-desk logout-all` to
-revoke sessions server-side. Pair again after expiry. The app trusts this
-Mac’s account, keeps the cookie only in memory and follows no redirects.
+malformed snapshot clears the inbox.
+
+**Saved connection.** Desk keeps the session cookie and port in one item,
+“Synthetics Desk connection”, in your login Keychain, never in a file,
+preference, argument or log. macOS lets only this exact build read it
+without asking, and Desk never opens a password dialog for it. An updated
+app can't read or remove the old build's item, so choose **Disconnect**
+before updating, then pair once with the new app. **Disconnect** deletes
+the item, then asks the engine to end that session. If the engine is
+unreachable, the forgotten session ends there after 30 days unused. The engine’s
+`answer-desk logout-all` ends every session at once. An engine without
+renewable sessions ends them after 12 hours. When a session has ended,
+Desk says so, deletes the item and asks for a new code.
+
+The app follows no redirects and trusts this Mac and its accounts: whoever can use
+your unlocked Mac account can open Desk as you. On reopening, Desk sends the
+cookie to the saved port on 127.0.0.1 and can't verify which program is
+listening there. Don't use it on a Mac shared with people you don't trust.
 
 Without an engine, choose **Try sample** for a bundled synthetic snapshot. Choose **Admin** and try typing an answer under
 **Needs you** or choosing **Yes** or **No** under **You could**. These
@@ -126,7 +145,7 @@ Suggestions use the same review step before Yes/No. Approval requests must use t
 Finish or close one question before opening another or refreshing. If a
 receipt is uncertain, **Retry identical answer** resends the original bytes
 only on request. Discarding the retry does not recall a sent answer.
-Quitting or session expiry loses local drafts and retries. For read-only chat,
+Quitting or session expiry still loses local drafts and retries. For read-only chat,
 choose **Try sample**. Chat opens on Fern’s direct messages. Choose
 **Show older** to see email, Slack and Desk together in time order.
 Select Ash for an empty chat.

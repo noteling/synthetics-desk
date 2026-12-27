@@ -149,16 +149,45 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     typealias Send = @MainActor (URLRequest) async throws -> (Data, HTTPURLResponse)
     private let send: Send
 
-    public convenience init() {
-        self.init { try await DeskTransport.send($0) }
+    private let store: (any SessionStore)?
+
+    public convenience init(store: (any SessionStore)? = nil) {
+        self.init(store: store) { try await DeskTransport.send($0) }
     }
 
     private let sleepForIdle: @MainActor (Duration) async throws -> Void
 
-    init(sleepForIdle: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+    init(store: (any SessionStore)? = nil,
+         sleepForIdle: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
          send: @escaping Send) {
+        self.store = store
         self.sleepForIdle = sleepForIdle
         self.send = send
+    }
+
+    /// Reconnect with the session saved by an earlier launch. Only the server decides
+    /// whether it is still good: until it says no, an unreachable desk keeps the session.
+    public func resume() async {
+        guard !busy, !paired, let store else { return }
+        do {
+            guard let saved = try store.load() else { return }
+            port = saved.port
+            cookie = saved.cookie
+            didPair = true
+        } catch {
+            message = "Desk couldn’t read its saved connection. Connect with a new code."
+            return
+        }
+        await chatRead(.start)
+    }
+
+    public var unreachable: Bool { paired && chat == nil && chatError == .unavailable }
+
+    /// Foreground poll. Opens chat once the desk answers, for example after a login
+    /// where Desk starts before the service.
+    public func pollChat() async {
+        guard readID == nil else { return }
+        await chatRead(unreachable ? .start : .poll)
     }
 
     public func openChat(_ code: String, port: String) async {
@@ -189,7 +218,8 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         request.setValue(origin, forHTTPHeaderField: "Origin")
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         let escaped = code.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
-        request.httpBody = Data("code=\(escaped)".utf8)
+        // Ask for a session that lasts while it's used. Older engines ignore this and keep 12 hours.
+        request.httpBody = Data("code=\(escaped)&keep=1".utf8)
         guard let (_, response) = try? await send(request) else {
             message = "Start Answer Desk on this Mac or correct port \(port), then pair again."
             return
@@ -197,13 +227,15 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         guard response.url == request.url, response.statusCode == 303,
               let header = response.value(forHTTPHeaderField: "Set-Cookie"),
               let value = header.split(separator: ";").first,
-              value.hasPrefix("desk="), value.count == 69,
-              value.dropFirst(5).allSatisfy({ $0.isHexDigit && $0.isASCII }) else {
+              let session = SavedSession(cookie: String(value), port: port) else {
             message = "Check the Answer Desk port and pair with a fresh one-time code."
             return
         }
-        cookie = String(value)
+        cookie = session.cookie
         didPair = true
+        do { try store?.save(session) } catch {
+            message = "Connected, but Desk couldn’t save this connection. You’ll need a new code after you quit."
+        }
     }
 
     public func refresh() async {
@@ -482,12 +514,27 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         }
     }
 
+    /// Forgets the session here first, then asks the server to end it. The second part is
+    /// best effort: an unreachable server ends it after 30 days unused, or at logout-all.
     public func disconnect() {
-        guard !busy else { return }
-        clear()
+        guard !busy, let cookie else { return }
+        var request = URLRequest(url: URL(string: origin + "/api/v1/disconnect")!)
+        request.httpMethod = "POST"
+        request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        request.setValue(origin, forHTTPHeaderField: "Origin")
+        request.httpBody = Data()
+        if !clear() {
+            message = "Disconnected, but Desk couldn’t remove its saved connection. Delete “Synthetics Desk connection” in Keychain Access."
+        }
+        ending = Task { [send] in _ = try? await send(request) }
     }
+    @ObservationIgnored private(set) var ending: Task<Void, Never>?
 
-    private func clear() {
+    /// Every caller has learned that this session is over, so the saved copy goes too.
+    /// False when that copy couldn't be removed.
+    @discardableResult private func clear() -> Bool {
+        var removed = true
+        do { try store?.remove() } catch { removed = false }
         delivered.removeAll()
         displaying.removeAll()
         idle?.cancel()
@@ -518,6 +565,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         readID = nil
         chat = nil
         chatError = nil
+        return removed
     }
 }
 
