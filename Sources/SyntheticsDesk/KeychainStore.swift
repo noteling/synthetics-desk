@@ -2,26 +2,32 @@ import Foundation
 import Security
 import DeskCore
 
-/// One item in the user's login keychain, readable without a prompt only by this exact build.
+/// One item in the user's login keychain.
 ///
-/// Desk is ad-hoc signed, so macOS identifies it by code hash: another build can neither read
-/// nor replace this build's item. The account name therefore carries the hash, and an updated
-/// app starts without a saved session instead of being blocked by an item it can't change.
+/// macOS ties the item to the app's signing identity. Builds signed by the same Developer ID
+/// team share one item, so an update stays connected: a later build may read and overwrite the
+/// item, though only the build that created it may delete it. An ad-hoc build is identified only by its
+/// code hash: another build can neither read nor replace its item. Its account name therefore
+/// carries the hash, and the next build starts without a saved session instead of being blocked.
 struct KeychainStore: SessionStore {
     struct Failure: Error { let status: OSStatus }
 
     var service = "org.noteling.SyntheticsDesk.session"
-    var account = Self.build
+    var account = Self.owner
     var keychain: SecKeychain? // tests use a scratch file; nil is the login keychain
+    var delete: (CFDictionary) -> OSStatus = { SecItemDelete($0) }
+    private static let blank = Data("-".utf8) // what's left when macOS refuses the deletion
 
-    static let build: String = {
+    static let owner: String = {
         var code: SecCode?
         var still: SecStaticCode?
         var info: CFDictionary?
         guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
               SecCodeCopyStaticCode(code, [], &still) == errSecSuccess, let still,
-              SecCodeCopySigningInformation(still, [], &info) == errSecSuccess,
-              let hash = (info as? [CFString: Any])?[kSecCodeInfoUnique] as? Data else { return "unsigned" }
+              SecCodeCopySigningInformation(still, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              let details = info as? [CFString: Any] else { return "unsigned" }
+        if let team = details[kSecCodeInfoTeamIdentifier] as? String { return "team-" + team }
+        guard let hash = details[kSecCodeInfoUnique] as? Data else { return "unsigned" }
         return hash.map { String(format: "%02x", $0) }.joined()
     }()
 
@@ -44,21 +50,32 @@ struct KeychainStore: SessionStore {
         let status = SecItemCopyMatching(query as CFDictionary, &found)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let data = found as? Data else { throw Failure(status: status) }
+        if data == Self.blank { return nil }
         return try JSONDecoder().decode(SavedSession.self, from: data)
     }
 
     func save(_ session: SavedSession) throws {
-        try remove()
+        let secret = try JSONEncoder().encode(session)
+        guard try !overwrite(with: secret) else { return }
         var query = item
         if let keychain { query[kSecUseKeychain] = keychain }
         query[kSecAttrLabel] = "Synthetics Desk connection"
-        query[kSecValueData] = try JSONEncoder().encode(session)
+        query[kSecValueData] = secret
         let status = SecItemAdd(query as CFDictionary, nil)
         guard status == errSecSuccess else { throw Failure(status: status) }
     }
 
     func remove() throws {
-        let status = SecItemDelete(search as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else { throw Failure(status: status) }
+        let status = delete(search as CFDictionary)
+        if status == errSecSuccess || status == errSecItemNotFound { return }
+        guard try overwrite(with: Self.blank), try load() == nil else { throw Failure(status: status) }
+    }
+
+    /// False when there is no item.
+    private func overwrite(with data: Data) throws -> Bool {
+        let status = SecItemUpdate(search as CFDictionary, [kSecValueData: data] as CFDictionary)
+        if status == errSecItemNotFound { return false }
+        guard status == errSecSuccess else { throw Failure(status: status) }
+        return true
     }
 }

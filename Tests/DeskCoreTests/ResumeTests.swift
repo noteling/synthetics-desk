@@ -81,6 +81,28 @@ private let cookie = "desk=" + String(repeating: "ab", count: 32)
     }
 }
 
+@MainActor @Test func aServerThatCannotCheckKeepsAnOpenDeskConnected() async {
+    let store = MemoryStore(), server = Server()
+    let desk = DeskSession(store: store, send: server.send)
+    await desk.openChat("code", port: "8766")
+    server.status = 503
+    await desk.pollChat()
+    await desk.pollPins()
+    await desk.refresh()
+    if let target = desk.destination {
+        desk.edit("hello", at: target)
+        await desk.compose(target)
+    }
+    #expect(desk.paired && store.saved != nil)
+    desk.dismissChat(desk.outgoing?.id ?? UUID())
+    server.status = 200
+    await desk.pollChat()
+    #expect(desk.chat != nil && desk.chatError == nil)
+    server.status = 401
+    await desk.pollPins()
+    #expect(!desk.paired && store.saved == nil)
+}
+
 @MainActor @Test func anEndedSessionIsForgottenAndSaysSo() async {
     let store = MemoryStore(), server = Server()
     store.saved = SavedSession(cookie: cookie, port: 8766)

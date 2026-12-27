@@ -15,8 +15,8 @@ with direct chat first, then run `answer-desk pair` in their own terminal
 
 You connect once. After that Desk reopens into Chat without a code, also
 the next day. You need a new code only after **Disconnect**, after 30 days
-without using Desk, after updating the app, or when the owner ends
-sessions or changes the setup. The Answer Desk service still has to be
+without using Desk, or when the owner ends sessions or changes the setup.
+Builds without a Developer ID signature also need one after each app update. The Answer Desk service still has to be
 running: if it isn't, Desk says it's waiting and opens Chat when it answers.
 
 ## Install
@@ -28,7 +28,7 @@ to run the app.
    and double-click the zip. If there's no app download yet, ask your admin
    for a build. The source code archives aren't apps.
 2. Drag **SyntheticsDesk.app** to Applications and double-click it.
-3. Desk is ad-hoc signed, not Developer ID signed or notarized. Gatekeeper
+3. Desk is ad-hoc signed by default, not notarized. Gatekeeper
    may block the first open because Apple can't verify the developer.
    Only if you trust the source and your organization permits it, go to
    **System Settings → Privacy & Security → Open Anyway** for Desk after
@@ -43,7 +43,9 @@ run `./build-app.sh` from the checkout. It creates `.build/SyntheticsDesk.app`
 and `.build/SyntheticsDesk.zip`, checking the plist, both architectures,
 signature and sample data on the build Mac without opening a window.
 Use `./check-app.sh /path/to/SyntheticsDesk.app` to repeat the check.
-Pass a release version explicitly with `./build-app.sh 0.1.0`.
+Pass a release version explicitly with `./build-app.sh 0.1.0`. To sign with
+your own identity instead of ad hoc, add it and its team ID:
+`./build-app.sh 0.1.0 IDENTITY TEAMID`, and `./check-app.sh APP TEAMID`.
 
 ## What Desk does
 
@@ -102,15 +104,19 @@ malformed snapshot clears the inbox.
 
 **Saved connection.** Desk keeps the session cookie and port in one item,
 “Synthetics Desk connection”, in your login Keychain, never in a file,
-preference, argument or log. macOS lets only this exact build read it
-without asking, and Desk never opens a password dialog for it. An updated
-app can't read or remove the old build's item, so choose **Disconnect**
-before updating, then pair once with the new app. **Disconnect** deletes
-the item, then asks the engine to end that session. If the engine is
+preference, argument or log. macOS lets only this app's signing identity
+read it without asking, and Desk never opens a password dialog for it.
+Builds signed by the same Developer ID team share the item, so an update
+stays connected. An ad-hoc build is its own identity: its next build can't
+read or remove the item, so choose **Disconnect** before updating, then
+pair once with the new app. **Disconnect** deletes the item, or blanks its
+contents if an earlier build created it and macOS refuses the deletion,
+then asks the engine to end that session. If the engine is
 unreachable, the forgotten session ends there after 30 days unused. The engine’s
 `answer-desk logout-all` ends every session at once. An engine without
 renewable sessions ends them after 12 hours. When a session has ended,
-Desk says so, deletes the item and asks for a new code.
+Desk says so, removes the saved login and asks for a new code. If the engine
+only can't check the session right now, Desk keeps it and tries again.
 
 The app follows no redirects and trusts this Mac and its accounts: whoever can use
 your unlocked Mac account can open Desk as you. On reopening, Desk sends the

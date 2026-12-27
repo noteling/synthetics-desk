@@ -32,6 +32,15 @@ import Testing
     try update.remove()
     #expect(try store.load() == second)
 
+    // An update may overwrite an earlier signed build's item but not delete it.
+    var later = store
+    later.delete = { _ in errSecInvalidOwnerEdit }
+    #expect(try later.load() == second)
+    try later.remove()
+    #expect(try later.load() == nil && store.load() == nil)
+    try later.save(first)
+    #expect(try store.load() == first)
+
     try store.save(first)
     let raw = try Data(contentsOf: URL(fileURLWithPath: path))
     #expect(!raw.isEmpty && raw.range(of: Data(secret.utf8)) == nil)
@@ -43,7 +52,7 @@ import Testing
     #expect(try store.load() == nil)
 }
 
-@MainActor @Test func buildIdentityIsTheCodeHash() {
-    #expect(KeychainStore.build.count == 40)
-    #expect(KeychainStore.build.allSatisfy { $0.isHexDigit })
+@MainActor @Test func adHocBuildsAreNamedByCodeHash() {
+    #expect(KeychainStore.owner.count == 40)
+    #expect(KeychainStore.owner.allSatisfy { $0.isHexDigit })
 }

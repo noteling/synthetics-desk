@@ -3,6 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 umask 022
 version=${1-0.1.0}
+identity=${2--} # "-" is ad hoc; otherwise a codesign identity name or SHA-1
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
     { echo 'Expected version like 0.1.0' >&2; exit 2; }
 
@@ -34,6 +35,6 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
-codesign --force --sign - "$app"
-./check-app.sh "$app"
+codesign --force --sign "$identity" "$app"
+if [[ $identity == - ]]; then ./check-app.sh "$app"; else ./check-app.sh "$app" "${3:?Give the expected team ID after the identity}"; fi
 ditto -c -k --keepParent "$app" .build/SyntheticsDesk.zip
