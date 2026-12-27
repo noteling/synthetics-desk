@@ -20,7 +20,11 @@ done
 lipo "$bin" -verify_arch arm64 x86_64
 codesign --verify --strict --all-architectures --verbose "$app"
 signature=$(codesign -dv "$app" 2>&1)
-[[ $signature == *Signature=adhoc* ]] || exit 1
+if [[ -n ${2-} ]]; then
+    [[ $signature == *"TeamIdentifier=$2"* ]] || { echo "Not signed by team $2" >&2; exit 1; }
+else
+    [[ $signature == *Signature=adhoc* ]] || { echo 'Expected an ad-hoc signature' >&2; exit 1; }
+fi
 result=$("$bin" --check-bundle)
 [[ $result == "Desk samples OK" ]] || exit 1
 echo "$bin: $result"

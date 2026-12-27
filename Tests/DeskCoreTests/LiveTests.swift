@@ -68,6 +68,7 @@ import Testing
                 ? #"{"nonce":"n","token":"t"}"#
                 : #"{"thread":"slack7","id":"\#(receiptIDs.isEmpty ? "a" : receiptIDs.removeFirst())","receipt":"accepted"}"#).utf8))
         case "/pair": return reply(303, Data())
+        case "/api/v1/disconnect": return reply(200, Data())
         case "/api/v1/inbox": return reply(200, Data(#"{"needs_you":[],"worth_noticing":[],"blockers":[],"you_could":[]}"#.utf8))
         default:
             #expect(url.host == "127.0.0.1" && url.port == 9898)

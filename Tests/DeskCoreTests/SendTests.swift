@@ -8,7 +8,8 @@ import Testing
     var receipt = #"{"thread":"t","id":"m","receipt":"accepted"}"#
     var authStatus = 200
     var calls = [URLRequest]()
-    lazy var desk: DeskSession = DeskSession { [unowned self] request in
+    lazy var desk: DeskSession = DeskSession { [weak self] request in
+        guard let self else { throw CancellationError() }
         func reply(_ code: Int, _ body: String) -> (Data, HTTPURLResponse) {
             (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: code,
                 httpVersion: nil, headerFields: ["Set-Cookie": self.cookie])!)
