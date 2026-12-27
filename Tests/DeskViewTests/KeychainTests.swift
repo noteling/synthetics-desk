@@ -52,7 +52,12 @@ import Testing
     #expect(try store.load() == nil)
 }
 
-@MainActor @Test func adHocBuildsAreNamedByCodeHash() {
-    #expect(KeychainStore.owner.count == 40)
-    #expect(KeychainStore.owner.allSatisfy { $0.isHexDigit })
+@MainActor @Test func itemsAreNamedByTeamOrElseByCodeHash() {
+    let a = Data([0x0a, 0xff]), b = Data([0x0b, 0xff])
+    #expect(KeychainStore.name(for: [kSecCodeInfoUnique: a]) == "0aff")
+    #expect(KeychainStore.name(for: [kSecCodeInfoUnique: b]) == "0bff")
+    for hash in [a, b] {
+        #expect(KeychainStore.name(for: [kSecCodeInfoUnique: hash, kSecCodeInfoTeamIdentifier: "TEAM"]) == "team-TEAM")
+    }
+    #expect(KeychainStore.owner != "unsigned")
 }

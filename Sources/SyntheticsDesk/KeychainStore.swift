@@ -26,10 +26,14 @@ struct KeychainStore: SessionStore {
               SecCodeCopyStaticCode(code, [], &still) == errSecSuccess, let still,
               SecCodeCopySigningInformation(still, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
               let details = info as? [CFString: Any] else { return "unsigned" }
+        return name(for: details)
+    }()
+
+    static func name(for details: [CFString: Any]) -> String {
         if let team = details[kSecCodeInfoTeamIdentifier] as? String { return "team-" + team }
         guard let hash = details[kSecCodeInfoUnique] as? Data else { return "unsigned" }
         return hash.map { String(format: "%02x", $0) }.joined()
-    }()
+    }
 
     private var item: [CFString: Any] {
         // A refused read must fail, not open a password dialog.
