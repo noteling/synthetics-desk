@@ -1,6 +1,6 @@
 import Foundation
 
-public enum DeskSection { case chat, admin }
+public enum DeskSection { case chat, admin, settings }
 
 public struct Conversations {
     public var section: DeskSection = .chat

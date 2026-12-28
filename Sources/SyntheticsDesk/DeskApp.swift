@@ -121,6 +121,8 @@ private struct DeskView: View {
                         do { try await Task.sleep(for: rest) } catch { return }
                     }
                 }
+            } else if desk.paired && section == .settings {
+                SettingsView(desk: desk)
             } else if Self.development && !desk.paired {
                 ContentUnavailableView("Choose who is connecting", systemImage: "hammer",
                                        description: Text("No code needed. Messages go only to Codex and Juniper as tests. Nothing you send here counts as an instruction or an approval."))
@@ -148,6 +150,14 @@ private struct DeskView: View {
                  + (desk.unsentCount > 0 ? " Messages that weren’t sent will be lost." : ""))
         }
         .task { await desk.resume() }
+        // Asked until the service answers once: Desk may have started before it.
+        .task(id: desk.paired) {
+            while desk.paired, !desk.settings.known, !Task.isCancelled {
+                await Task { await desk.loadSettings() }.value
+                if desk.settings.known { return }
+                do { try await Task.sleep(for: .seconds(10)) } catch { return }
+            }
+        }
         // A fresh presentation per editor, independent of the pin/list scroll
         // position. Only explicit editor actions may discard an uncertain retry.
         .sheet(item: .constant(desk.editor)) { editor in
@@ -183,23 +193,24 @@ private struct DeskView: View {
             Label("Sample · Replies stay here", systemImage: "wifi.slash").font(DeskStyle.small)
                 .foregroundStyle(DeskStyle.quiet).lineLimit(1)
             if chat != nil {
-                sections(Binding(get: { chat?.section ?? .admin }, set: { chat?.section = $0 }))
+                sections(Binding(get: { chat?.section ?? .admin }, set: { chat?.section = $0 }), settings: false)
             }
             Button("Close sample") { sample = nil; chat = nil }
         }
     }
 
-    private func sections(_ selected: Binding<DeskSection>) -> some View {
+    private func sections(_ selected: Binding<DeskSection>, settings: Bool) -> some View {
         Picker("Section", selection: selected) {
             Text("Chat").tag(DeskSection.chat)
             Text("Admin").tag(DeskSection.admin)
-        }.pickerStyle(.segmented).labelsHidden().frame(width: 130)
+            if settings { Text("Settings").tag(DeskSection.settings) }
+        }.pickerStyle(.segmented).labelsHidden().frame(width: settings ? 200 : 130)
     }
 
     private var controls: some View {
         HStack(spacing: 12) {
             if desk.busy { ProgressView().controlSize(.small) }
-            sections($section)
+            sections($section, settings: desk.settings.visible || section == .settings)
                 .disabled(desk.busy || desk.editor != nil || (desk.chat == nil && desk.chatError == nil))
             Menu {
                 Button("Refresh", action: reload).keyboardShortcut("r", modifiers: .command)
@@ -219,7 +230,8 @@ private struct DeskView: View {
             if section == .chat {
                 await desk.chatRead(.start)
                 await desk.pollPins()
-            } else { await desk.refresh() }
+            } else if section == .admin { await desk.refresh() }
+            await desk.loadSettings()
         }
     }
 
@@ -229,7 +241,7 @@ private struct DeskView: View {
                 Spacer()
                 sampleControls
             } else if desk.paired {
-                Text(section == .admin ? "Admin" : "Chat").font(DeskStyle.title)
+                Text(section == .admin ? "Admin" : section == .settings ? "Settings" : "Chat").font(DeskStyle.title)
                 Spacer()
                 controls
             } else if Self.development {
