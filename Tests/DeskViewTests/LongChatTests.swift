@@ -77,8 +77,9 @@ private struct Seeded: RandomNumberGenerator {
         for person in ["fern", "ash"] { for _ in 0..<250 { add(to: person) } }
     }
 
-    func add(to person: String) {
+    func add(to person: String, _ own: String? = nil, id: String? = nil) {
         count += 1
+        let human = id != nil || count % 3 == 0
         let line = "A sentence of ordinary length that has to wrap when the window is narrow. "
         let text: String
         switch Int.random(in: 0..<8, using: &random) {
@@ -90,10 +91,12 @@ private struct Seeded: RandomNumberGenerator {
         default: text = String(repeating: line + "\n\n", count: Int.random(in: 1..<40, using: &random))
         }
         rows[person, default: []].append([
-            "id": "m\(count)", "direction": count % 3 == 0 ? "human" : "employee", "channel": "Desk",
+            "id": id ?? "m\(count)", "direction": human ? "human" : "employee", "channel": "Desk",
             "time": "2026-12-28T0\(count / 60 % 10):\(String(format: "%02d", count % 60)):00Z",
-            "kind": "message", "text": text, "receipt": count % 3 == 0 ? "accepted" : "unavailable"])
+            "kind": "message", "text": own ?? text, "receipt": human ? "accepted" : "unavailable"])
     }
+
+    func newest(_ person: String) -> String? { rows[person]?.last?["id"] as? String }
 
     func answer(_ url: URL) throws -> Data {
         let parts = url.path.split(separator: "/").map(String.init)
@@ -197,88 +200,148 @@ func longChatSettles(seed: UInt64) async throws {
     #expect(busy < 1)
 }
 
-/// Reading further up, he must keep seeing the same lines when replies arrive.
-@MainActor @Test func longChatKeepsYourPlace() async throws {
-    let chats = LongChats(seed: 1)
-    let desk = DeskSession { request in
-        let url = request.url!
-        let pairing = url.path == "/pair"
-        return (pairing ? Data() : try chats.answer(url),
-                HTTPURLResponse(url: url, statusCode: pairing ? 303 : 200, httpVersion: nil,
-                                headerFields: ["Set-Cookie": "desk=" + String(repeating: "a", count: 64)])!)
-    }
-    await desk.openChat("fixture", port: "9898")
-    _ = NSApplication.shared
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
+/// The real chat in a window that is never shown, for what a person sees when something arrives.
+@MainActor private final class Stage {
+    let chats: LongChats, desk: DeskSession, window: NSWindow
+
+    init(seed: UInt64) async throws {
+        let chats = LongChats(seed: seed)
+        self.chats = chats
+        desk = DeskSession { request in
+            let url = request.url!
+            let data: Data
+            switch url.lastPathComponent {
+            case "pair": data = Data()
+            case "send":
+                try await Task.sleep(for: .milliseconds(100)) // long enough for "Sending…" to show, as it does for him
+                data = Data((request.httpMethod == "POST" ? #"{"thread":"t","id":"mine","receipt":"accepted"}"#
+                                                         : #"{"nonce":"n","token":"t"}"#).utf8)
+            default: data = try chats.answer(url)
+            }
+            return (data, HTTPURLResponse(url: url, statusCode: url.path == "/pair" ? 303 : 200, httpVersion: nil,
+                                          headerFields: ["Set-Cookie": "desk=" + String(repeating: "a", count: 64)])!)
+        }
+        await desk.openChat("fixture", port: "9898")
+        _ = NSApplication.shared
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
                           styleMask: [.titled, .resizable], backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
-    window.contentView = NSHostingView(rootView: LiveChat(desk: desk))
-    defer { window.contentView = nil }
-    window.contentView?.layoutSubtreeIfNeeded()
-    spin(0.5)
-    let scroll = try #require(transcript(in: window.contentView))
-    let document = try #require(scroll.documentView)
-    let room = document.frame.height - scroll.contentView.bounds.height
-    try #require(room > 1000)
-    #expect(abs(scroll.contentView.bounds.minY - room) < 40) // a chat opens at its end
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: LiveChat(desk: desk))
+        window.contentView?.layoutSubtreeIfNeeded()
+        try await settle()
+        let room = try self.room(), fromEnd = try self.fromEnd()
+        try #require(room > 1000)
+        #expect(fromEnd < 40) // a chat opens at its end
+    }
+
+    /// Spinning the run loop alone doesn't run a Task the view started, such as its own scrolling.
+    func settle() async throws {
+        for _ in 0..<4 {
+            try await Task.sleep(for: .milliseconds(20))
+            spin(0.1)
+        }
+    }
+
+    func scroll() throws -> NSScrollView { try #require(transcript(in: window.contentView)) }
+    func place() throws -> CGFloat { try scroll().contentView.bounds.minY }
+    func room() throws -> CGFloat {
+        let scroll = try self.scroll()
+        return try #require(scroll.documentView).frame.height - scroll.contentView.bounds.height
+    }
+    func fromEnd() throws -> CGFloat { try abs(room() - place()) }
+
+    func go(to y: CGFloat) async throws {
+        let scroll = try self.scroll()
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        try await settle()
+        let now = try place()
+        #expect(abs(now - y) < 2)
+    }
+
+    func arrive(_ text: String? = nil, id: String? = nil) async throws {
+        chats.add(to: "fern", text, id: id)
+        let newest = chats.newest("fern")
+        await desk.pollChat()
+        try #require(desk.chat?.timeline.last?.id == newest) // it did arrive
+        try await settle()
+    }
+
     func picture() throws -> Data {
-        let clip = scroll.contentView
+        let clip = try self.scroll().contentView
         let image = try #require(clip.bitmapImageRepForCachingDisplay(in: clip.bounds))
         clip.cacheDisplay(in: clip.bounds, to: image)
         return try #require(image.tiffRepresentation)
     }
-    scroll.contentView.scroll(to: NSPoint(x: 0, y: room / 2))
-    scroll.reflectScrolledClipView(scroll.contentView)
-    spin(0.5)
-    let place = scroll.contentView.bounds.minY, before = try picture()
-    #expect(abs(place - room / 2) < 2)
-    #expect(try picture() == before) // two pictures of the same place are equal, so a difference means it moved
-    for _ in 0..<3 {
-        let newest = desk.chat?.timeline.last?.id
-        chats.add(to: "fern")
-        await desk.pollChat()
-        try #require(desk.chat?.timeline.last?.id != newest) // it did arrive
-        spin(0.3)
-        #expect(abs(scroll.contentView.bounds.minY - place) < 2)
-        #expect(try picture() == before)
-    }
-
 }
 
-/// At the end, new replies must stay in view.
+private let tall = String(repeating: "A line of a long answer.\n\n", count: 60) // several windows high
+
+/// Reading further up, he must keep seeing the same lines when replies arrive.
+@MainActor @Test func longChatKeepsYourPlace() async throws {
+    let stage = try await Stage(seed: 1)
+    defer { stage.window.contentView = nil }
+    try await stage.go(to: stage.room() / 2)
+    let place = try stage.place(), before = try stage.picture()
+    #expect(try stage.picture() == before) // two pictures of the same place are equal, so a difference means it moved
+    for text in [nil, tall, "Yes."] {
+        try await stage.arrive(text)
+        let now = try stage.place()
+        #expect(abs(now - place) < 2)
+        #expect(try stage.picture() == before)
+    }
+}
+
+/// At the end, new replies must stay in view, however tall, and so must the end when the window changes.
 @MainActor @Test func longChatFollowsAtTheEnd() async throws {
-    let chats = LongChats(seed: 2)
-    let desk = DeskSession { request in
-        let url = request.url!
-        let pairing = url.path == "/pair"
-        return (pairing ? Data() : try chats.answer(url),
-                HTTPURLResponse(url: url, statusCode: pairing ? 303 : 200, httpVersion: nil,
-                                headerFields: ["Set-Cookie": "desk=" + String(repeating: "a", count: 64)])!)
-    }
-    await desk.openChat("fixture", port: "9898")
-    _ = NSApplication.shared
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
-                          styleMask: [.titled, .resizable], backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
-    window.contentView = NSHostingView(rootView: LiveChat(desk: desk))
-    defer { window.contentView = nil }
-    window.contentView?.layoutSubtreeIfNeeded()
-    spin(0.5)
-    let scroll = try #require(transcript(in: window.contentView))
-    func fromEnd() -> CGFloat { (scroll.documentView?.frame.height ?? 0) - scroll.contentView.bounds.maxY }
-    func scrollTo(_ y: CGFloat) {
-        scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
-        scroll.reflectScrolledClipView(scroll.contentView)
-        spin(0.3)
-    }
+    let stage = try await Stage(seed: 2)
+    defer { stage.window.contentView = nil }
     for round in 0..<8 {
         if round == 4 { // read further up for a moment, then come back
-            scrollTo(200)
-            scrollTo((scroll.documentView?.frame.height ?? 0) - scroll.contentView.bounds.height)
+            try await stage.go(to: 200)
+            try await stage.go(to: stage.room())
         }
-        chats.add(to: "fern")
-        await desk.pollChat()
-        spin(0.3)
-        #expect(abs(fromEnd()) < 40, "round \(round)")
+        try await stage.arrive(round % 2 == 0 ? tall : nil)
+        #expect(try stage.fromEnd() < 40, "round \(round)")
     }
+    for size in [NSSize(width: 760, height: 460), NSSize(width: 1400, height: 900)] {
+        stage.window.setContentSize(size)
+        try await stage.settle()
+        #expect(try stage.fromEnd() < 40, "size \(size)")
+        try await stage.arrive(tall)
+        #expect(try stage.fromEnd() < 40, "reply after size \(size)")
+    }
+}
+
+/// Writing while he reads further up takes him to his message, and the answer stays in view.
+@MainActor @Test func longChatGoesToWhatYouSend() async throws {
+    let stage = try await Stage(seed: 3)
+    defer { stage.window.contentView = nil }
+    try await stage.go(to: stage.room() / 2)
+    try await stage.arrive() // so the rows on screen are held
+    let target = try #require(stage.desk.destination)
+    stage.desk.edit("Hello", at: target)
+    await stage.desk.compose(target)
+    try await stage.settle()
+    #expect(stage.desk.localBubbles(for: "fern").count == 1)
+    #expect(try stage.fromEnd() < 40)
+    try await stage.arrive("Hello", id: "mine")
+    #expect(try stage.fromEnd() < 40)
+    try await stage.arrive(tall)
+    #expect(try stage.fromEnd() < 40)
+}
+
+/// Reading further up in one chat must not open it at the wrong place after a visit to another.
+@MainActor @Test func longChatOpensAtTheEndAgain() async throws {
+    let stage = try await Stage(seed: 1)
+    defer { stage.window.contentView = nil }
+    try await stage.go(to: stage.room() / 2)
+    for person in ["ash", "fern"] {
+        await stage.desk.chatRead(.employee(person))
+        try #require(stage.desk.chat?.employee?.id == person)
+        try await stage.settle()
+        #expect(try stage.fromEnd() < 40, "\(person)")
+    }
+    try await stage.arrive(tall)
+    #expect(try stage.fromEnd() < 40)
 }

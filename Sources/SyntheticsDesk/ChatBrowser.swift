@@ -4,7 +4,7 @@ import SwiftUI
 struct ChatBrowser: View {
     @Environment(\.scenePhase) private var phase
     @State private var window = ChatWindow()
-    /// The person whose chat is scrolled away from its end.
+    /// The person whose chat he scrolled away from its end.
     @State private var readingBack: String?
     let chat: Conversations
     let desk: DeskSession?
@@ -104,6 +104,13 @@ struct ChatBrowser: View {
         GeometryReader { viewport in
             messages(person, height: viewport.size.height)
         }
+        .onChange(of: person.id) { follow() }
+    }
+
+    /// Show the newest messages and stay with them.
+    private func follow() {
+        window.latest()
+        readingBack = nil
     }
 
     @ViewBuilder private func messages(_ person: ChatEmployee, height: CGFloat) -> some View {
@@ -125,7 +132,7 @@ struct ChatBrowser: View {
                 timeline(person, height: height, local: local, reader: reader)
                     .onChange(of: local.last?.id) { _, latest in
                         guard let latest else { return }
-                        window.latest() // what he just wrote is at the end
+                        follow() // what he just wrote is at the end
                         Task { reader.scrollTo(latest, anchor: .bottom) }
                     }
                     // An older page went in above. Stay at the message he was reading.
@@ -136,7 +143,6 @@ struct ChatBrowser: View {
                         Task { reader.scrollTo(old, anchor: .top) }
                     }
             }
-            .onChange(of: person.id) { window.latest() }
         }
     }
 
@@ -193,7 +199,7 @@ struct ChatBrowser: View {
                 }
                 if shown.upperBound < rows.count {
                     Button("Back to the latest messages") {
-                        window.latest()
+                        follow()
                         if let newest = ids.last { Task { reader.scrollTo(newest, anchor: .bottom) } }
                     }
                     .buttonStyle(.link).font(DeskStyle.small).frame(maxWidth: .infinity).padding(.top, 12)
@@ -218,10 +224,17 @@ struct ChatBrowser: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
             .background(GeometryReader { content in
+                let frame = content.frame(in: .named("timeline"))
                 // Changes only which rows come next, never the ones on screen, so it can't set off another layout.
-                Color.clear.onChange(of: content.frame(in: .named("timeline")).maxY <= height + 40) { _, atEnd in
-                    readingBack = atEnd ? nil : person.id
-                    if !atEnd { window.hold(in: ids) } else if atLatest { window.latest() }
+                Color.clear.onChange(of: ChatPlace(top: frame.minY, height: frame.height, room: height)) { old, new in
+                    if new.atEnd {
+                        guard readingBack != nil else { return }
+                        readingBack = nil
+                        if atLatest { window.latest() }
+                    } else if readingBack != person.id, new.leftEnd(from: old) {
+                        readingBack = person.id
+                        window.hold(in: ids)
+                    }
                 }
             })
         }

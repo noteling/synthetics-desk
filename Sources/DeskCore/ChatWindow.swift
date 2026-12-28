@@ -1,3 +1,5 @@
+import Foundation
+
 /// Which of the loaded messages are on screen, oldest first. The list builds every row it is given,
 /// so it is never given more than `limit`, however long the chat or however many older pages are loaded.
 public struct ChatWindow: Equatable {
@@ -40,5 +42,21 @@ public struct ChatWindow: Equatable {
     private mutating func show(from start: Int, in ids: [String]) {
         let end = min(max(0, start) + Self.limit, ids.count)
         last = ids[end - 1]
+    }
+}
+
+/// Where the shown messages sit in the view: `top` is 0 at the first line and falls below 0 as he scrolls down.
+public struct ChatPlace: Equatable {
+    private let top, height, room: CGFloat
+    public init(top: CGFloat, height: CGFloat, room: CGFloat) {
+        (self.top, self.height, self.room) = (top, height, room)
+    }
+
+    public var atEnd: Bool { top + height <= room + 40 }
+
+    /// He moved up, away from the end. A tall reply or a new window size also leaves the end for a moment,
+    /// but changes the height or the room, and that is not him: the chat must keep following.
+    public func leftEnd(from old: ChatPlace) -> Bool {
+        !atEnd && top > old.top && height == old.height && room == old.room
     }
 }

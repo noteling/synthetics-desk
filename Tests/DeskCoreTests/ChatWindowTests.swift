@@ -48,6 +48,20 @@ private func ids(_ range: Range<Int>) -> [String] { range.map { "m\($0)" } }
     #expect(window.range(in: loaded) == 61..<101)
 }
 
+@Test func onlyScrollingUpLeavesTheEnd() {
+    func place(_ top: CGFloat, _ height: CGFloat = 5000, _ room: CGFloat = 600) -> ChatPlace {
+        ChatPlace(top: top, height: height, room: room)
+    }
+    let end = place(-4400)
+    #expect(end.atEnd)
+    #expect(place(-4365).atEnd && !place(-4365).leftEnd(from: end)) // a nudge still follows
+    #expect(place(-4300).leftEnd(from: end))
+    #expect(!place(-4400, 9000).atEnd && !place(-4400, 9000).leftEnd(from: end)) // a tall reply arrived
+    #expect(!place(-4400, 5000, 300).leftEnd(from: end)) // a smaller window
+    #expect(!place(-4300, 5600, 600).leftEnd(from: end)) // a narrower window: more lines, and a new place
+    #expect(!place(-3000).leftEnd(from: place(-2000))) // on his way down
+}
+
 @Test func everyLoadedMessageCanBeReached() {
     var window = ChatWindow()
     let loaded = ids(0..<437)
