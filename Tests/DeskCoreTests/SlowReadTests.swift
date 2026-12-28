@@ -511,6 +511,35 @@ import Testing
     #expect(office.posts == ["elm: First", "elm: Second"])
 }
 
+@MainActor @Test(arguments: ["", "Third", "One"])
+func editingTwoStoppedMessagesKeepsTheirOrder(written: String) async throws {
+    let office = Office(), desk = office.desk
+    await office.open()
+    office.fail = ["/elm/send"]
+    try await write("One", to: "elm", desk)
+    try await write("Two", to: "elm", desk)
+    let elm = try #require(desk.destination)
+    desk.edit(written, at: elm)
+    desk.editChat(try #require(desk.stopped(for: "elm")).id)
+    desk.editChat(try #require(desk.stopped(for: "elm")).id)
+    #expect(desk.draft(at: elm) == (["One", "Two"] + (written.isEmpty ? [] : [written])).joined(separator: "\n\n"))
+    #expect(desk.stopped(for: "elm") == nil)
+}
+
+@MainActor @Test func aSecondEditedMessageLosesNothingHeChanged() async throws {
+    let office = Office(), desk = office.desk
+    await office.open()
+    office.fail = ["/elm/send"]
+    for text in ["One", "Two", "Three"] { try await write(text, to: "elm", desk) }
+    let elm = try #require(desk.destination)
+    desk.edit("Mine", at: elm)
+    desk.editChat(try #require(desk.stopped(for: "elm")).id)
+    desk.edit("One, better\n\nMine too", at: elm)
+    desk.editChat(try #require(desk.stopped(for: "elm")).id)
+    #expect(desk.draft(at: elm) == "One, better\n\nMine too\n\nTwo")
+    #expect(desk.stopped(for: "elm")?.text == "Three")
+}
+
 @MainActor @Test func deletingAFailedMessageSendsNothingByItself() async throws {
     let office = Office(), desk = office.desk
     await office.open()

@@ -122,6 +122,20 @@ func aRequestClosedElsewhereKeepsWhatHeWrote(whileSending: Bool) async throws {
     }
     #expect(desk.pins(for: "cedar").isEmpty)
     #expect(desk.recovery?.answer == "Friday" && desk.recovery?.home == "Cedar")
+    #expect(desk.recovery?.title == "Draft for Cedar · Copy before dismissing")
+}
+
+@MainActor @Test func anUncertainAnswerWhoseCardGoesIsNotCalledADraft() async throws {
+    let cards = Cards(), desk = cards.desk
+    let pin = try await cards.card()
+    desk.editReply("Friday", for: pin)
+    cards.answers = [nil, nil]
+    await desk.sendReply(pin, done: false)
+    #expect(desk.reply(to: pin)?.state == .unconfirmed)
+    cards.open = false // it was saved after all
+    await desk.pollPins()
+    #expect(desk.pins(for: "cedar").isEmpty && desk.recovery?.answer == "Friday")
+    #expect(desk.recovery?.title.contains("may already have been sent") == true)
 }
 
 @MainActor @Test func aFailedReadIsNotAClosedRequest() async throws {

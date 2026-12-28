@@ -48,7 +48,8 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     private var sending: ChatSubmission?
     private var blocked = [String: ChatSubmission]()
     /// People whose stopped message is back in the box: what is sent next takes its place.
-    private var replacing = Set<String>()
+    /// With what he had already written there, which stays below every message put back.
+    private var replacing = [String: String]()
 
     /// The message on its way, or else one that needs a decision, the open chat's first.
     public var outgoing: ChatSubmission? {
@@ -383,6 +384,12 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     }
     public struct Recovery {
         public let home, answer: String
+        /// It was sent, but nobody knows whether it arrived.
+        public var maybeSent = false
+        public var title: String {
+            maybeSent ? "Your answer to " + home + " may already have been sent · Check the chat before sending it again"
+                : "Draft for " + home + " · Copy before dismissing"
+        }
     }
     public private(set) var recovery: Recovery?
     public func dismissRecovery() { recovery = nil }
@@ -757,19 +764,29 @@ extension DeskSession {
         return sent.file == nil || files[target] == nil
     }
 
-    /// Put a message that wasn't sent back in the box, above anything already written there.
+    /// Put a message that wasn't sent back in the box, above anything already written there
+    /// but below an earlier message he put back before it.
     public func editChat(_ id: UUID) {
         guard editor == nil, let held = undecided(id), canEdit(held), let target = destination else { return }
+        let now = draft(at: target), before = replacing[held.employee]
+        var parts = [held.text, now]
+        if let before {
+            // If he changed what he had written, there's no telling where it starts: this one goes last.
+            let known = now.hasSuffix(before)
+            var above = known ? String(now.dropLast(before.count)) : now
+            if known, above.hasSuffix("\n\n") { above.removeLast(2) }
+            parts = [above, held.text, known ? before : ""]
+        }
         holdNext(after: held)
-        if blocked[held.employee] != nil { replacing.insert(held.employee) }
+        if blocked[held.employee] != nil { replacing[held.employee] = before ?? now }
         if let file = held.file { files[target] = file }
-        drafts[target] = [held.text, draft(at: target)].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        drafts[target] = parts.filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
 
     // A dismissal or a late history echo isn't consent to resume a stopped batch.
     private func holdNext(after sent: ChatSubmission) {
         blocked[sent.employee] = nil
-        replacing.remove(sent.employee)
+        replacing[sent.employee] = nil
         follow(sent.employee, thread: sent.thread)
         guard let index = queued.firstIndex(where: { $0.employee == sent.employee }) else { return }
         var next = queued.remove(at: index)
@@ -915,7 +932,7 @@ extension DeskSession {
         stopTyping()
         drafts[target] = nil
         var item = ChatSubmission(employee: target.employee, thread: nil, text: text, file: file)
-        if replacing.remove(target.employee) != nil, let next = blocked.removeValue(forKey: target.employee) {
+        if replacing.removeValue(forKey: target.employee) != nil, let next = blocked.removeValue(forKey: target.employee) {
             // The corrected message goes out in its old place, and those behind it follow.
             item.thread = next.thread
             queued.insert(next, at: 0)
@@ -931,7 +948,7 @@ extension DeskSession {
     public func retrySubmission(_ id: UUID) async {
         guard paired, editor == nil, let held = undecided(id), held.canRetry else { return }
         blocked[held.employee] = nil
-        replacing.remove(held.employee)
+        replacing[held.employee] = nil
         guard draining else { await drain(held); return }
         queued.insert(held, at: 0)
     }
@@ -1246,13 +1263,15 @@ extension DeskSession {
         let open = Set(pinBoard.rows.map(\.id))
         for key in replyDrafts.keys where !open.contains(key) {
             if case .sending? = replies[key]?.state { continue }
-            replies[key] = nil
             keepLostReply(key)
         }
     }
 
     private func keepLostReply(_ key: QuestionPin.ID) {
+        // While another draft is shown, this one waits, and so does what is known about it.
         guard recovery == nil, let draft = replyDrafts.removeValue(forKey: key) else { return }
-        recovery = Recovery(home: names[draft.employee] ?? key.home, answer: draft.text)
+        let state = replies.removeValue(forKey: key)?.state
+        recovery = Recovery(home: names[draft.employee] ?? key.home, answer: draft.text,
+                            maybeSent: state == .unconfirmed)
     }
 }

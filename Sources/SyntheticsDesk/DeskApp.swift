@@ -64,7 +64,7 @@ private struct DeskView: View {
             }
             if let draft = desk.recovery {
                 HStack {
-                    Text("Draft for " + draft.home + " · Copy before dismissing")
+                    Text(draft.title)
                     ScrollView { Text(draft.answer).textSelection(.enabled) }.frame(height: 48)
                     Button("Dismiss draft") { desk.dismissRecovery() }
                 }.modifier(TopStrip())
