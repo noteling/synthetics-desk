@@ -98,6 +98,29 @@ private let done = (200, #"{"receipt":"done","text":"Cedar is running again."}"#
     #expect(desk.fixStep(for: "cedar") == .said("Desk couldn’t check this. Nothing was changed."))
 }
 
+/// A bare refusal speaks only for its own try. One that got no answer may still have acted.
+@MainActor @Test func aRefusalAfterALostReplyDoesNotClaimNothingChanged() async throws {
+    let unsure = FixStep.said("Desk can’t tell whether this went through. Check the status in a minute.")
+    let service = Fixing(), desk = service.desk
+    try await service.ask()
+    service.answers = [nil, (403, "{}")]
+    await desk.startFix(for: "cedar")?.value
+    #expect(desk.fixStep(for: "cedar") == unsure)
+
+    let again = Fixing()
+    try await again.ask()
+    again.answers = [nil, nil, (403, "{}")]
+    await again.desk.startFix(for: "cedar")?.value
+    await again.desk.startFix(for: "cedar")?.value
+    #expect(again.posts.count == 3 && again.desk.fixStep(for: "cedar") == unsure)
+
+    let refused = Fixing()
+    try await refused.ask()
+    refused.answers = [(403, "{}")]
+    await refused.desk.startFix(for: "cedar")?.value
+    #expect(refused.desk.fixStep(for: "cedar") == .said("The service refused this. Nothing was changed."))
+}
+
 @MainActor @Test func anEndedSessionEndsTheFix() async throws {
     let service = Fixing(), desk = service.desk
     try await service.ask()

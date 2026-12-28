@@ -65,18 +65,20 @@ extension DeskSession {
     /// The confirmed click, or the same click again when its reply was lost.
     /// The step changes before this returns, so the confirmation can't be pressed twice.
     @discardableResult public func startFix(for employee: String) -> Task<Void, Never>? {
-        let fix: Fix, plan: FixPlan
+        let fix: Fix, plan: FixPlan, unanswered: Bool
         switch fixing[employee] {
-        case .ready(let a, let b)?, .unconfirmed(let a, let b)?: (fix, plan) = (a, b)
+        case .ready(let a, let b)?: (fix, plan, unanswered) = (a, b, false)
+        case .unconfirmed(let a, let b)?: (fix, plan, unanswered) = (a, b, true)
         default: return nil
         }
         guard paired, let body = try? JSONEncoder().encode(["nonce": plan.nonce, "token": plan.token,
                                                             "seen": plan.seen]) else { return nil }
         fixing[employee] = .running(fix, plan)
-        return Task { await sendFix(fix, plan, body, for: employee) }
+        return Task { await sendFix(fix, plan, body, unanswered: unanswered, for: employee) }
     }
 
-    private func sendFix(_ fix: Fix, _ plan: FixPlan, _ body: Data, for employee: String) async {
+    private func sendFix(_ fix: Fix, _ plan: FixPlan, _ body: Data, unanswered: Bool, for employee: String) async {
+        var unanswered = unanswered // an earlier try may have acted
         for _ in 0..<2 {
             guard let reply = await sideRequest("/api/v1/fix/" + employee + "/" + fix.action, post: body) else { return }
             struct Receipt: Decodable { let receipt, text: String }
@@ -85,10 +87,12 @@ extension DeskSession {
                 return
             }
             if let text = problem(reply) ?? ((400..<500).contains(reply.status)
-                ? "The service refused this. Nothing was changed." : nil) {
+                ? unanswered ? "Desk can’t tell whether this went through. Check the status in a minute."
+                             : "The service refused this. Nothing was changed." : nil) {
                 await finishFix(text, for: employee)
                 return
             }
+            unanswered = true
         }
         fixing[employee] = .unconfirmed(fix, plan)
     }
