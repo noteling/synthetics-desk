@@ -3,6 +3,14 @@ import Foundation
 public enum ChatError: Error {
     case expired, disabled, missing, restart, unavailable, invalid
 
+    /// The desk answered, and not with a list Desk may show. An ended session is handled on its own.
+    var refused: Bool {
+        switch self {
+        case .disabled, .missing, .restart, .invalid: true
+        case .expired, .unavailable: false
+        }
+    }
+
     init(status: Int) {
         self = switch status {
         case 401: .expired

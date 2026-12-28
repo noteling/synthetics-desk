@@ -10,6 +10,7 @@ private let cookie = "desk=" + String(repeating: "ab", count: 32)
     var refusing = false
     func load() throws -> SavedSession? { if refusing { throw Refused() }; return saved }
     func save(_ session: SavedSession) throws { if refusing { throw Refused() }; saved = session }
+    func update(_ session: SavedSession) throws { if refusing { throw Refused() }; if saved != nil { saved = session } }
     func remove() throws { if refusing { throw Refused() }; saved = nil }
 }
 
@@ -44,7 +45,7 @@ private let cookie = "desk=" + String(repeating: "ab", count: 32)
     await first.openChat("one-code", port: "9898")
     #expect(first.chat != nil)
     #expect(server.requests.first?.httpBody == Data("code=one%2Dcode&keep=1".utf8))
-    #expect(store.saved == SavedSession(cookie: cookie, port: 9898))
+    #expect(store.saved?.cookie == cookie && store.saved?.port == 9898)
 
     server.requests = []
     let second = DeskSession(store: store, send: server.send)

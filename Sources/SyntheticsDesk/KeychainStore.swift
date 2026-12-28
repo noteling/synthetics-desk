@@ -69,6 +69,12 @@ struct KeychainStore: SessionStore {
         guard status == errSecSuccess else { throw Failure(status: status) }
     }
 
+    func update(_ session: SavedSession) throws {
+        // A blanked item is still an item, so an overwrite alone would bring its login back.
+        guard try load() != nil else { return }
+        _ = try overwrite(with: JSONEncoder().encode(session))
+    }
+
     func remove() throws {
         let status = delete(search as CFDictionary)
         if status == errSecSuccess || status == errSecItemNotFound { return }

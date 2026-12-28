@@ -165,6 +165,33 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         return nil
     }
 
+    /// Names from the last launch, shown until the first people read answers. Kept out of `chat`:
+    /// nobody has confirmed them, and an empty `chat` is how Desk knows it still has to open it.
+    public private(set) var savedPeople = [SavedPerson]()
+    /// The names last written, or tried: a write that fails isn't repeated at every poll.
+    @ObservationIgnored private var writtenPeople = [SavedPerson]()
+
+    private func keepNames(_ people: [SavedPerson]) {
+        if !savedPeople.isEmpty { savedPeople = [] }
+        guard people != writtenPeople else { return }
+        writeNames(people)
+    }
+
+    private func forgetNames() {
+        savedPeople = []
+        writeNames([])
+    }
+
+    /// Only into this connection's own item. Another open Desk may have connected again or disconnected since.
+    private func writeNames(_ people: [SavedPerson]) {
+        writtenPeople = people
+        guard let store, var saved = try? store.load(), saved.cookie == cookie, saved.port == port else { return }
+        let names = people.isEmpty ? nil : people
+        guard saved.people != names else { return }
+        saved.people = names
+        try? store.update(saved)
+    }
+
     private var readID: UUID?
     public private(set) var chat: Conversations?
     public private(set) var chatError: ChatError?
@@ -234,6 +261,8 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             port = saved.port
             cookie = saved.cookie
             didPair = true
+            savedPeople = saved.people ?? []
+            writtenPeople = savedPeople
         } catch {
             message = "Desk couldn’t read its saved connection. Connect with a new code."
             return
@@ -594,6 +623,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         } catch {
             guard readID == id else { return }
             readID = nil
+            if (error as? ChatError)?.refused == true { forgetNames() }
             readFailed(error)
             return
         }
@@ -663,6 +693,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             loaded(page, at: started)
         } catch {
             guard peopleReadID == id else { return }
+            if (error as? ChatError)?.refused == true { forgetNames() }
             switch error as? ChatError ?? .unavailable {
             case .unavailable: break // Late, not gone: the last status stays and ages.
             case .expired: expireAfterSideRequest()
@@ -677,6 +708,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         names.merge(people.rows.map { ($0.id, $0.name) }) { $1 }
         dots.refresh(people.rows)
         statuses.update(people: people.rows, at: started)
+        keepNames(SavedPerson.list(people.rows))
     }
 
     private func readFailed(_ error: any Error) {
@@ -734,6 +766,8 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         pinBoard = PinBoard()
         pairing = UUID()
         names.removeAll()
+        savedPeople = []
+        writtenPeople = []
         dots = ReplyDots()
         files.removeAll()
         drafts.removeAll()

@@ -88,14 +88,7 @@ private struct DeskView: View {
                         }, admin: { section = .admin }, controls: AnyView(controls))
                     } else {
                         UnsentList(desk: desk)
-                        ContentUnavailableView {
-                            Label(desk.unreachable ? "Waiting for your desk on this Mac…"
-                                      : desk.chatError?.description ?? "Opening chat…", systemImage: "bubble.left")
-                        } description: {
-                            Text(desk.unreachable
-                                 ? "You’re still connected. Chat opens when the desk service answers; you won’t need a new code."
-                                 : "Choose Refresh to reload chat or Admin to check your inbox.")
-                        }
+                        OpeningChat(desk: desk)
                     }
                 }.task(id: phase == .active && !desk.openingPeople) {
                     guard phase == .active, !desk.openingPeople else { return }
