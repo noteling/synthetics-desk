@@ -772,7 +772,9 @@ extension DeskSession {
         var parts = [held.text, now]
         if let before {
             // If he changed what he had written, there's no telling where it starts: this one goes last.
-            let known = now.hasSuffix(before)
+            // Ending the same isn't enough: words added in front of it would be cut off from it.
+            let known = now.hasSuffix(before) && (before.isEmpty || now == before
+                || now.dropLast(before.count).hasSuffix("\n\n"))
             var above = known ? String(now.dropLast(before.count)) : now
             if known, above.hasSuffix("\n\n") { above.removeLast(2) }
             parts = [above, held.text, known ? before : ""]

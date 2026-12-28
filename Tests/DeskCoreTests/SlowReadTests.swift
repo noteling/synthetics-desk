@@ -540,6 +540,33 @@ func editingTwoStoppedMessagesKeepsTheirOrder(written: String) async throws {
     #expect(desk.stopped(for: "elm")?.text == "Three")
 }
 
+@MainActor @Test func aSecondEditedMessageDoesNotSplitASentenceHeAddedTo() async throws {
+    let office = Office(), desk = office.desk
+    await office.open()
+    office.fail = ["/elm/send"]
+    for text in ["One", "Two"] { try await write(text, to: "elm", desk) }
+    let elm = try #require(desk.destination)
+    desk.edit("Third", at: elm)
+    desk.editChat(try #require(desk.stopped(for: "elm")).id)
+    desk.edit("One\n\nAnd Third", at: elm)
+    desk.editChat(try #require(desk.stopped(for: "elm")).id)
+    #expect(desk.draft(at: elm) == "One\n\nAnd Third\n\nTwo")
+    #expect(desk.stopped(for: "elm") == nil)
+}
+
+@MainActor @Test func aSecondEditedMessageStaysAboveWhenHeRemovedTheFirst() async throws {
+    let office = Office(), desk = office.desk
+    await office.open()
+    office.fail = ["/elm/send"]
+    for text in ["One", "Two"] { try await write(text, to: "elm", desk) }
+    let elm = try #require(desk.destination)
+    desk.edit("Third", at: elm)
+    desk.editChat(try #require(desk.stopped(for: "elm")).id)
+    desk.edit("Third", at: elm)
+    desk.editChat(try #require(desk.stopped(for: "elm")).id)
+    #expect(desk.draft(at: elm) == "Two\n\nThird")
+}
+
 @MainActor @Test func deletingAFailedMessageSendsNothingByItself() async throws {
     let office = Office(), desk = office.desk
     await office.open()
