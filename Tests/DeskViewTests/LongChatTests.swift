@@ -267,6 +267,42 @@ func longChatSettles(seed: UInt64) async throws {
         try await settle()
     }
 
+    /// Presses a button that is the last thing in the chat, with the view scrolled to its end. By accessibility where the
+    /// button can be found that way, else with the mouse. Events go to the view, not the window: it stays unshown.
+    func press(_ title: String) async throws {
+        let before = try room()
+        if let button = Self.element(title, in: window.contentView as Any, depth: 0), button.accessibilityPerformPress() {
+            try await settle()
+            if try abs(room() - before) > 2 { return }
+        }
+        let content = try #require(window.contentView), clip = try scroll().contentView
+        for up in stride(from: 18.0, through: 36, by: 6) { // below it: 16 points of margin
+            let y = clip.isFlipped ? clip.bounds.maxY - up : clip.bounds.minY + up
+            let point = clip.convert(NSPoint(x: clip.bounds.midX, y: y), to: nil)
+            let hit = content.hitTest(content.superview?.convert(point, from: nil) ?? point)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = try #require(NSEvent.mouseEvent(
+                    with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+                if type == .leftMouseDown { hit?.mouseDown(with: event) } else { hit?.mouseUp(with: event) }
+            }
+            try await settle()
+            if try abs(room() - before) > 2 { return }
+        }
+        Issue.record("Pressing “\(title)” changed nothing")
+    }
+
+    private static func element(_ title: String, in node: Any, depth: Int) -> (any NSAccessibilityProtocol)? {
+        guard depth < 60, let node = node as? any NSAccessibilityProtocol else { return nil }
+        if node.accessibilityRole() == .button, node.accessibilityLabel() == title || node.accessibilityTitle() == title {
+            return node
+        }
+        for child in node.accessibilityChildren() ?? [] {
+            if let found = element(title, in: child, depth: depth + 1) { return found }
+        }
+        return nil
+    }
+
     func picture() throws -> Data {
         let clip = try self.scroll().contentView
         let image = try #require(clip.bitmapImageRepForCachingDisplay(in: clip.bounds))
@@ -350,6 +386,51 @@ private let tall = String(repeating: "A line of a long answer.\n\n", count: 60) 
     #expect(try stage.room() < grown) // the oldest rows leave again, so the chat doesn't keep growing
     try await stage.arrive(tall)
     #expect(try stage.fromEnd() < 40)
+}
+
+/// Left scrolled up while many replies arrive, the chat builds at most 40 more rows, what he reads stays put, it goes
+/// quiet, and "Back to the latest messages" brings it back to its latest 40.
+@MainActor @Test func longChatStaysSmallAtItsLimit() async throws {
+    let stage = try await Stage(seed: 1)
+    defer { stage.window.contentView = nil }
+    let watch = Watchdog()
+    defer { watch.finish() }
+    watch.at("limit: scroll up")
+    try await stage.go(to: stage.room() / 2)
+    let room = try stage.room(), place = try stage.place(), before = try stage.picture()
+    watch.at("limit: 45 replies")
+    for _ in 0..<44 { stage.chats.add(to: "fern") }
+    try await stage.arrive("The newest of them.") // the 45th, then one poll for them all
+    try #require(stage.desk.chat?.timeline.count == 145)
+    watch.at("limit: compare")
+    let now = try stage.place()
+    #expect(abs(now - place) < 2)
+    #expect(try stage.picture() == before)
+    let grown = try stage.room()
+    #expect(grown > room + 500)
+    watch.at("limit: idle")
+    spin(1)
+    let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+    spin(3)
+    let busy = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start) / 1e9
+    print("long chat at its limit: idle CPU \(busy) s of 3, footprint \(Watchdog.footprint() >> 20) MB")
+    #expect(busy < 1)
+
+    watch.at("limit: scroll down")
+    try await stage.go(to: stage.room())
+    let end = try stage.room()
+    #expect(abs(end - grown) < 2) // five replies are still behind the link
+    watch.at("limit: back to the latest")
+    try await stage.press("Back to the latest messages")
+    let small = try stage.room()
+    #expect(try stage.fromEnd() < 40)
+    watch.at("limit: a chat opened now")
+    // The same chat opened afresh shows its latest 40, so equal height means the same rows.
+    stage.window.contentView = NSHostingView(rootView: LiveChat(desk: stage.desk))
+    stage.window.contentView?.layoutSubtreeIfNeeded()
+    try await stage.settle()
+    let fresh = try stage.room()
+    #expect(abs(small - fresh) < 2, "after the link \(small), opened afresh \(fresh), at the limit \(grown)")
 }
 
 /// Writing while he reads further up takes him to his message, and the answer stays in view.

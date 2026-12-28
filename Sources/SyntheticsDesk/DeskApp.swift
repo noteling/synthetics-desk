@@ -288,7 +288,6 @@ private struct DeskView: View {
     }
 }
 
-/// A line at the top of the window, clear of its close and zoom buttons.
 /// Above the chat when it can't be read. On its own so that a test can show it without the whole app.
 struct ChatTrouble: View {
     var body: some View {
@@ -297,6 +296,7 @@ struct ChatTrouble: View {
     }
 }
 
+/// A line at the top of the window, clear of its close and zoom buttons.
 private struct TopStrip: ViewModifier {
     func body(content: Content) -> some View {
         content.padding(.leading, 84).padding(.trailing, 16).padding(.vertical, 8)
