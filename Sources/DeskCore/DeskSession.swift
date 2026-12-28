@@ -1138,8 +1138,7 @@ extension DeskSession {
         if case .sending? = replies[pin.id]?.state { return false }
         if case .unconfirmed? = replies[pin.id]?.state { return false }
         let text = replyDraft(for: pin).trimmingCharacters(in: .whitespacesAndNewlines)
-        // The service puts "Done" and a blank line in front of a note.
-        return text.isEmpty ? done : text.utf8.count <= (done ? 8186 : 8192) && !text.utf8.contains(0)
+        return text.isEmpty ? done : text.utf8.count <= 8192 && !text.utf8.contains(0)
     }
 
     public func sendReply(_ pin: QuestionPin, done: Bool) async {
