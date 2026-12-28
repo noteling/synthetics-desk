@@ -155,6 +155,44 @@ func noTabsNoSettings(_ index: (Int, String)) async {
     }
 }
 
+/// After a lost reply, a second save or an undo would say something about the file that Desk doesn't know.
+@MainActor @Test func afterALostReplyOnlyLoadingHelps() async {
+    let service = Service(), desk = service.desk
+    let lost = SettingsBoard.Notice.reload(DeskSession.settingsLost)
+    await service.open()
+    service.addSite("docs")
+    service.answers = [nil, (422, #"{"error":"rejected","message":"Nothing was saved."}"#)]
+    await desk.saveSettings()
+    await desk.saveSettings()
+    #expect(service.posts.count == 1 && desk.settings.notice == lost)
+    desk.undoSettings()
+    #expect(desk.settings.changed && desk.settings.notice == lost)
+    // Loading fails: still not known.
+    let place = SettingsBoard.Place(tab: "sites", home: "cedar"), file = service.file
+    service.file = (503, "")
+    await desk.openSettings(place)
+    #expect(desk.settings.notice == lost && desk.settings.trouble == DeskSession.settingsUnread)
+    service.file = file
+    await desk.openSettings(place)
+    #expect(desk.settings.notice == nil && desk.settings.root != nil && !desk.settings.changed)
+    // And from there it saves again.
+    service.addSite("docs")
+    service.answers = [(200, Service.form(["wiki", "docs"], version: "v2", extra: #","receipt":"saved","rewritten":false"#))]
+    await desk.saveSettings()
+    #expect(desk.settings.notice == .saved(changed: false))
+}
+
+@MainActor @Test func anotherFileHasNoOldNotice() async {
+    let service = Service(), desk = service.desk
+    await service.open()
+    service.addSite("docs")
+    service.answers = [nil]
+    await desk.saveSettings()
+    service.file = (503, "")
+    await desk.openSettings(.init(tab: "sites", home: "alder"))
+    #expect(desk.settings.notice == nil && desk.settings.trouble == DeskSession.settingsUnread)
+}
+
 @MainActor @Test func aChangedFileMustBeLoadedAgain() async {
     let service = Service(), desk = service.desk
     await service.open()
@@ -162,6 +200,8 @@ func noTabsNoSettings(_ index: (Int, String)) async {
     service.answers = [(409, #"{"error":"changed","message":"This file changed after you opened it."}"#)]
     await desk.saveSettings()
     #expect(desk.settings.notice == .reload("This file changed after you opened it."))
+    desk.undoSettings()
+    #expect(desk.settings.changed)  // the content before his edits isn't the file any more either
     await desk.openSettings(.init(tab: "sites", home: "cedar"))
     #expect(desk.settings.notice == nil && !desk.settings.changed)
 }

@@ -165,6 +165,13 @@ public struct SettingsBoard {
     var opened: Form?
     var reading: UUID?
 
+    /// The form's old content may no longer be what the file holds. Until it is loaded again, saving or undoing
+    /// would claim something Desk doesn't know.
+    public var mustReload: Bool {
+        if case .reload = notice { return true }
+        return false
+    }
+
     /// Without a tab, Desk looks as if it had no settings at all.
     public var visible: Bool { !tabs.isEmpty || error != nil }
     public var file: String? { opened?.file }
@@ -211,27 +218,31 @@ extension DeskSession {
         let id = UUID()
         settings.reading = id
         settings.busy = true
+        // An unanswered save stays unanswered until this file has really been loaded.
+        if settings.place != place || !settings.mustReload { settings.notice = nil }
         settings.place = place
         settings.opened = nil
         settings.root = nil
-        settings.notice = nil
         settings.trouble = nil
         guard let reply = await sideRequest(path(place)), settings.reading == id else { return }
         settings.reading = nil
         settings.busy = false
-        if reply.status == 200, show(reply.body) != nil { return }
+        if reply.status == 200, show(reply.body) != nil {
+            settings.notice = nil
+            return
+        }
         settings.trouble = reply.status == 200 ? "This Desk is too old to show this file. Update Desk."
             : words(reply.body) ?? Self.settingsUnread
     }
 
     public func undoSettings() {
-        guard !settings.busy else { return }
+        guard !settings.busy, !settings.mustReload else { return }
         settings.root = settings.opened?.form
         settings.notice = nil
     }
 
     public func saveSettings() async {
-        guard paired, !settings.busy, settings.changed, let place = settings.place,
+        guard paired, !settings.busy, !settings.mustReload, settings.changed, let place = settings.place,
               let root = settings.root, let opened = settings.opened else { return }
         if root.hasEmptyRow {
             settings.notice = .refused("Fill in the new row or remove it.")

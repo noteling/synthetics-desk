@@ -84,7 +84,10 @@ struct SettingsView: View {
         } else if let trouble = board.trouble {
             ContentUnavailableView {
                 Label("Can’t show this file", systemImage: "doc")
-            } description: { Text(trouble) } actions: { again }
+            } description: {
+                if board.mustReload, let notice = board.notice { Text(notice.text) }
+                Text(trouble)
+            } actions: { again }
         } else {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -100,10 +103,10 @@ struct SettingsView: View {
                 if case .reload = notice { again }
             }
             Spacer(minLength: 0)
-            Button("Undo changes") { desk.undoSettings() }.disabled(!board.changed || board.busy)
+            Button("Undo changes") { desk.undoSettings() }.disabled(!board.changed || board.busy || board.mustReload)
             Button("Save") { Task { await desk.saveSettings() } }
                 .buttonStyle(.borderedProminent).keyboardShortcut("s", modifiers: .command)
-                .disabled(!board.changed || board.busy)
+                .disabled(!board.changed || board.busy || board.mustReload)
         }
         .padding(.horizontal, 20).padding(.vertical, 12)
     }
