@@ -259,7 +259,9 @@ func longChatSettles(seed: UInt64) async throws {
         #expect(abs(now - y) < 2)
     }
 
-    func arrive(_ text: String? = nil, id: String? = nil) async throws {
+    /// `more` replies before this one, all in the same poll. Above 40 they don't all fit below what he reads.
+    func arrive(_ text: String? = nil, id: String? = nil, more: Int = 0) async throws {
+        for _ in 0..<more { chats.add(to: "fern") }
         chats.add(to: "fern", text, id: id)
         let newest = chats.newest("fern")
         await desk.pollChat()
@@ -269,7 +271,7 @@ func longChatSettles(seed: UInt64) async throws {
 
     /// Presses a button that is the last thing in the chat, with the view scrolled to its end. By accessibility where the
     /// button can be found that way, else with the mouse. Events go to the view, not the window: it stays unshown.
-    func press(_ title: String) async throws {
+    func press(_ title: String, _ watch: Watchdog) async throws {
         let before = try room()
         if let button = Self.element(title, in: window.contentView as Any, depth: 0), button.accessibilityPerformPress() {
             try await settle()
@@ -277,6 +279,7 @@ func longChatSettles(seed: UInt64) async throws {
         }
         let content = try #require(window.contentView), clip = try scroll().contentView
         for up in stride(from: 18.0, through: 36, by: 6) { // below it: 16 points of margin
+            watch.at("press \(title), \(up) points up") // each try waits for the other tests too
             let y = clip.isFlipped ? clip.bounds.maxY - up : clip.bounds.minY + up
             let point = clip.convert(NSPoint(x: clip.bounds.midX, y: y), to: nil)
             let hit = content.hitTest(content.superview?.convert(point, from: nil) ?? point)
@@ -296,6 +299,16 @@ func longChatSettles(seed: UInt64) async throws {
             if try abs(room() - before) > 2 { return }
         }
         Issue.record("Pressing “\(title)” changed nothing")
+    }
+
+    /// No button at the very end of the chat, where "Back to the latest messages" stands.
+    func linkIsGone() throws -> Bool {
+        let document = try #require(try scroll().documentView)
+        func buttons(in view: NSView) -> [NSView] { view.subviews.flatMap { ($0 is NSButton ? [$0] : []) + buttons(in: $0) } }
+        return !buttons(in: document).contains {
+            let frame = $0.convert($0.bounds, to: document)
+            return (document.isFlipped ? document.bounds.maxY - frame.maxY : frame.minY - document.bounds.minY) < 40
+        }
     }
 
     private static func element(_ title: String, in node: Any, depth: Int) -> (any NSAccessibilityProtocol)? {
@@ -367,8 +380,9 @@ private let tall = String(repeating: "A line of a long answer.\n\n", count: 60) 
         stage.window.setContentSize(size)
         stage.window.contentView?.layoutSubtreeIfNeeded()
         spin(0.01)
-        try await stage.arrive("Yes.")
+        try await stage.arrive("Yes.", more: 44) // taken for his scrolling, the size would leave the last ones behind the link
         #expect(try stage.fromEnd() < 40, "reply during size \(size)")
+        #expect(try stage.linkIsGone(), "link during size \(size)")
     }
 }
 
@@ -405,8 +419,7 @@ private let tall = String(repeating: "A line of a long answer.\n\n", count: 60) 
     try await stage.go(to: stage.room() / 2)
     let room = try stage.room(), place = try stage.place(), before = try stage.picture()
     watch.at("limit: 45 replies")
-    for _ in 0..<44 { stage.chats.add(to: "fern") }
-    try await stage.arrive("The newest of them.") // the 45th, then one poll for them all
+    try await stage.arrive("The newest of them.", more: 44) // 45 in one poll
     try #require(stage.desk.chat?.timeline.count == 145)
     watch.at("limit: compare")
     let now = try stage.place()
@@ -426,10 +439,12 @@ private let tall = String(repeating: "A line of a long answer.\n\n", count: 60) 
     try await stage.go(to: stage.room())
     let end = try stage.room()
     #expect(abs(end - grown) < 2) // five replies are still behind the link
+    #expect(try !stage.linkIsGone())
     watch.at("limit: back to the latest")
-    try await stage.press("Back to the latest messages")
+    try await stage.press("Back to the latest messages", watch)
     let small = try stage.room()
     #expect(try stage.fromEnd() < 40)
+    #expect(try stage.linkIsGone())
     watch.at("limit: a chat opened now")
     // The same chat opened afresh shows its latest 40, so equal height means the same rows.
     stage.window.contentView = NSHostingView(rootView: LiveChat(desk: stage.desk))
@@ -444,7 +459,7 @@ private let tall = String(repeating: "A line of a long answer.\n\n", count: 60) 
     let stage = try await Stage(seed: 3)
     defer { stage.window.contentView = nil }
     try await stage.go(to: stage.room() / 2)
-    try await stage.arrive() // so the rows on screen are held
+    try await stage.arrive(more: 44) // so the rows on screen are held, and the end is behind the link
     let target = try #require(stage.desk.destination)
     stage.desk.edit("Hello", at: target)
     await stage.desk.compose(target)
