@@ -44,7 +44,22 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             inbox.needs_you.isEmpty && inbox.worth_noticing.isEmpty &&
             inbox.blockers.isEmpty && inbox.you_could.isEmpty ? "You’re all caught up" : nil
     }
-    public private(set) var outgoing: ChatSubmission?
+    // One message is on the wire at a time. A stopped one holds back only its own person.
+    private var sending: ChatSubmission?
+    private var blocked = [String: ChatSubmission]()
+    /// People whose stopped message is back in the box: what is sent next takes its place.
+    private var replacing = Set<String>()
+
+    /// The message on its way, or else one that needs a decision, the open chat's first.
+    public var outgoing: ChatSubmission? {
+        sending ?? chat?.employee.flatMap { blocked[$0.id] } ?? unsent.first
+    }
+    /// The message in this chat that needs a decision before later ones can go.
+    public func stopped(for employee: String) -> ChatSubmission? { blocked[employee] }
+    /// One for each person with a stopped message.
+    public var unsent: [ChatSubmission] {
+        blocked.values.sorted { (recipient(of: $0), $0.employee) < (recipient(of: $1), $1.employee) }
+    }
     private var cookie: String?
     public var paired: Bool { cookie != nil }
     public private(set) var busy = false {
@@ -53,21 +68,25 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             else if sideRequestExpired { expireAfterSideRequest() }
         }
     }
-    private var batchTarget: Destination?
+    private var draining = false
     private var queued = [ChatSubmission]()
     private var accepted = [LocalBubble]()
 
     public func localBubbles(for employee: String) -> [LocalBubble] {
         guard employee == destination?.employee else { return [] }
         var rows = accepted.filter { $0.employee == employee }
-        if let outgoing, outgoing.employee == employee, outgoing.state == .pending {
-            rows.append(LocalBubble(outgoing))
+        if let sending, sending.employee == employee { rows.append(LocalBubble(sending, .sending)) }
+        if let held = blocked[employee] { rows.append(LocalBubble(held, .stopped)) }
+        for item in queued where item.employee == employee {
+            // Only behind another person's message: he need not know, it's just on its way.
+            let first = !rows.contains { $0.status != .sent }
+            rows.append(LocalBubble(item, first ? .sending : .waiting))
         }
-        rows += queued.filter { $0.employee == employee }.map { LocalBubble($0, queued: true) }
         return rows
     }
     private var files = [Destination: DraftFile]()
-    public var queuedCount: Int { queued.count }
+    /// Messages that would be lost if this connection ended now.
+    public var unsentCount: Int { blocked.count + queued.count }
     private var drafts = [Destination: String]()
     @ObservationIgnored private var pulse = TypingPulse()
     @ObservationIgnored private var idle: Task<Void, Never>?
@@ -471,7 +490,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     }
 
     /// A message on its way keeps its own recipient, so choosing someone else needn't wait for it.
-    public var canNavigate: Bool { editor == nil && (!busy || batchTarget != nil) }
+    public var canNavigate: Bool { editor == nil && (!busy || draining) }
 
     /// True while the selected person's messages have not arrived yet.
     public var loadingHistory: Bool { chat?.employee != nil && chat?.history == nil }
@@ -563,8 +582,9 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             // their human rows arrive.
             let echoed = Set(updated.timeline.filter { $0.direction == .human }.map(\.id))
             accepted.removeAll { $0.acceptedID.map(echoed.contains) == true }
-            if let outgoing, updated.timeline.contains(where: { outgoing.matches($0, employee: employee.id) }) {
-                holdNext(after: outgoing, thread: outgoing.thread)
+            if let held = blocked[employee.id],
+               updated.timeline.contains(where: { held.matches($0, employee: employee.id) }) {
+                holdNext(after: held)
             }
             chatError = nil
         } catch {
@@ -669,8 +689,10 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         drafts.removeAll()
         accepted.removeAll()
         queued.removeAll()
-        batchTarget = nil
-        outgoing = nil
+        draining = false
+        sending = nil
+        blocked.removeAll()
+        replacing.removeAll()
         editor = nil
         result = nil
         cookie = nil
@@ -687,34 +709,57 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
 
 extension DeskSession {
     public func sendChat(employee: String, thread: String?, text: String) async {
-        guard paired, !busy, editor == nil, outgoing == nil,
+        guard paired, !busy, editor == nil, blocked[employee] == nil,
               valid(employee), thread.map(valid) ?? true,
               ChatSubmission.allowed(text) else { return }
         await drain(ChatSubmission(employee: employee, thread: thread, text: text))
     }
 
+    private func undecided(_ id: UUID) -> ChatSubmission? {
+        guard !busy || draining else { return nil }
+        return blocked.values.first { $0.id == id }
+    }
+
     public func dismissChat(_ id: UUID) {
-        guard !busy, let outgoing, outgoing.id == id else { return }
-        holdNext(after: outgoing, thread: outgoing.thread)
+        guard let held = undecided(id) else { return }
+        holdNext(after: held)
+    }
+
+    /// Never for a message that may have arrived: a changed copy would be a second message.
+    public func canEdit(_ sent: ChatSubmission) -> Bool {
+        guard sent.state != .unconfirmed, let target = destination, target.employee == sent.employee
+        else { return false }
+        return sent.file == nil || files[target] == nil
+    }
+
+    /// Put a message that wasn't sent back in the box, above anything already written there.
+    public func editChat(_ id: UUID) {
+        guard editor == nil, let held = undecided(id), canEdit(held), let target = destination else { return }
+        holdNext(after: held)
+        if blocked[held.employee] != nil { replacing.insert(held.employee) }
+        if let file = held.file { files[target] = file }
+        drafts[target] = [held.text, draft(at: target)].filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
 
     // A dismissal or a late history echo isn't consent to resume a stopped batch.
-    private func holdNext(after sent: ChatSubmission, thread: String?) {
-        outgoing = nil
-        guard !queued.isEmpty else { return }
-        outgoing = dequeue(thread: thread)
-        outgoing?.state = .held
+    private func holdNext(after sent: ChatSubmission) {
+        blocked[sent.employee] = nil
+        replacing.remove(sent.employee)
+        follow(sent.employee, thread: sent.thread)
+        guard let index = queued.firstIndex(where: { $0.employee == sent.employee }) else { return }
+        var next = queued.remove(at: index)
+        next.state = .held
+        blocked[sent.employee] = next
     }
 
-    private func dequeue(thread: String?) -> ChatSubmission {
-        var item = queued.removeFirst()
-        item.thread = thread
-        return item
+    // Later messages to the same person join the conversation the last one landed in.
+    private func follow(_ employee: String, thread: String?) {
+        for index in queued.indices where queued[index].employee == employee { queued[index].thread = thread }
     }
 
     public func retryChat() async {
-        guard let outgoing, outgoing.state == .unconfirmed else { return }
-        await retrySubmission(outgoing.id)
+        guard let held = outgoing, held.state == .unconfirmed else { return }
+        await retrySubmission(held.id)
     }
 
     private func stage(_ file: DraftFile, for submission: ChatSubmission) async throws -> String? {
@@ -727,7 +772,7 @@ extension DeskSession {
             guard response.statusCode == 200 else {
                 chatFailure(response.statusCode, posted: false, retry: false)
                 if method == "POST" {
-                    outgoing?.uploadRefusal = DraftFile.uploadRefusal(status: response.statusCode, body: data)
+                    sending?.uploadRefusal = DraftFile.uploadRefusal(status: response.statusCode, body: data)
                 }
                 return nil
             }
@@ -738,8 +783,8 @@ extension DeskSession {
     }
 
     private func transmit(_ submission: ChatSubmission, retry: Bool) async {
-        outgoing = submission
-        outgoing?.state = .pending
+        sending = submission
+        sending?.state = .pending
         var request = URLRequest(url: URL(string: origin + "/api/v1/chat/" + submission.employee + "/send")!)
         request.setValue(cookie, forHTTPHeaderField: "Cookie")
         var posted = false
@@ -748,7 +793,7 @@ extension DeskSession {
             if let file = submission.file, submission.handle == nil {
                 guard let handle = try await stage(file, for: submission) else { return }
                 submission.handle = handle
-                outgoing?.handle = handle
+                sending?.handle = handle
             }
             let (data, response) = try await send(request)
             guard response.url == request.url else { throw ChatError.invalid }
@@ -767,9 +812,9 @@ extension DeskSession {
                 chatFailure(result.statusCode, posted: true, retry: retry)
                 return
             }
-            outgoing?.state = submission.receipt(body)
+            sending?.state = submission.receipt(body)
         } catch {
-            outgoing?.state = posted || retry ? .unconfirmed : .notSent
+            sending?.state = posted || retry ? .unconfirmed : .notSent
         }
     }
 
@@ -778,9 +823,9 @@ extension DeskSession {
             clear()
             message = ChatError.expired.description
         } else if [400,403,404,409,413,415,507].contains(status) && !retry {
-            outgoing?.state = .rejected(status)
+            sending?.state = .rejected(status)
         } else {
-            outgoing?.state = posted || retry ? .unconfirmed : .notSent
+            sending?.state = posted || retry ? .unconfirmed : .notSent
         }
     }
 }
@@ -834,12 +879,7 @@ extension DeskSession {
     public func file(at target: Destination) -> DraftFile? { files[target] }
 
     public var canCompose: Bool {
-        guard paired, editor == nil else { return false }
-        if busy {
-            return batchTarget != nil && destination == batchTarget &&
-                (outgoing == nil || outgoing?.state == .pending)
-        }
-        return outgoing == nil
+        paired && editor == nil && (!busy || draining)
     }
 
     public func compose(_ target: Destination) async {
@@ -849,18 +889,26 @@ extension DeskSession {
         files[target] = nil
         stopTyping()
         drafts[target] = nil
-        if busy {
-            queued.append(ChatSubmission(employee: target.employee, thread: nil, text: text, file: file))
-            return
+        var item = ChatSubmission(employee: target.employee, thread: nil, text: text, file: file)
+        if replacing.remove(target.employee) != nil, let next = blocked.removeValue(forKey: target.employee) {
+            // The corrected message goes out in its old place, and those behind it follow.
+            item.thread = next.thread
+            queued.insert(next, at: 0)
+            guard draining else { await drain(item); return }
+            queued.insert(item, at: 0)
+        } else if draining || blocked[target.employee] != nil {
+            queued.append(item)
+        } else {
+            await drain(item)
         }
-        await drain(ChatSubmission(employee: target.employee, thread: nil, text: text, file: file))
     }
 
     public func retrySubmission(_ id: UUID) async {
-        guard paired, !busy, editor == nil, let outgoing, outgoing.id == id,
-              outgoing.state == .unconfirmed || outgoing.state == .held ||
-                (outgoing.state == .notSent && outgoing.file != nil) else { return }
-        await drain(outgoing)
+        guard paired, editor == nil, let held = undecided(id), held.canRetry else { return }
+        blocked[held.employee] = nil
+        replacing.remove(held.employee)
+        guard draining else { await drain(held); return }
+        queued.insert(held, at: 0)
     }
 
     // Only the conversation: waiting for everyone's status here kept the
@@ -870,24 +918,27 @@ extension DeskSession {
         await refreshHistory()
     }
 
-    // Only one batch owns the wire. Queued followers inherit
-    // the accepted thread, never another null thread or a later selection.
+    // Only one loop owns the wire. A failure stops the messages behind it to the
+    // same person; everyone else's still go out.
     private func drain(_ first: ChatSubmission) async {
         busy = true
-        if let target = destination, target.employee == first.employee {
-            batchTarget = target
-        }
+        draining = true
         var next = first
         while true {
             await transmit(next, retry: next.state == .unconfirmed)
-            guard case .accepted(let thread, let id) = outgoing?.state else { break }
-            accepted.append(LocalBubble(next, acceptedID: id))
-            outgoing = nil
-            guard !queued.isEmpty else { break }
-            next = dequeue(thread: thread)
+            guard let sent = sending else { break } // The session ended, and everything unsent with it.
+            sending = nil
+            if case .accepted(let thread, let id) = sent.state {
+                accepted.append(LocalBubble(sent, .sent, acceptedID: id))
+                follow(sent.employee, thread: thread)
+            } else {
+                blocked[sent.employee] = sent
+            }
+            guard let index = queued.firstIndex(where: { blocked[$0.employee] == nil }) else { break }
+            next = queued.remove(at: index)
         }
         // The message has its answer. Reading the chat again must not keep Desk locked.
-        batchTarget = nil
+        draining = false
         busy = false
         await refreshAfterSend()
     }

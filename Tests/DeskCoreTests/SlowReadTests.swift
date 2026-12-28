@@ -14,6 +14,7 @@ import Testing
     var latest = [String: String]()
     var newest = [String: String]()
     var status = [String: Int]()
+    var posts = [String]()
     var team: [String: (state: String, health: String, questions: String)] = [:]
     lazy var desk = DeskSession { [weak self] in
         guard let self else { throw CancellationError() }
@@ -41,6 +42,10 @@ import Testing
     private func answer(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let url = request.url!, path = url.path
         requests.append(path)
+        if request.httpMethod == "POST", path.hasSuffix("/send"),
+           let body = try JSONSerialization.jsonObject(with: request.httpBody!) as? [String: Any] {
+            posts.append("\(path.split(separator: "/")[3]): \(body["text"] as! String)")
+        }
         if hold(path) { await withCheckedContinuation { held.append((path, $0)) } }
         if delay(path) > .zero { try await Task.sleep(for: delay(path)) }
         if fail.contains(where: path.hasSuffix) { throw URLError(.timedOut) }
@@ -427,4 +432,117 @@ import Testing
     #expect(!desk.openingPeople)
     await desk.pollPins()
     #expect(office.count("/inbox") == 1)
+}
+
+@MainActor private func write(_ text: String, to person: String, _ desk: DeskSession) async throws {
+    await desk.chatRead(.employee(person))
+    let target = try #require(desk.destination)
+    desk.edit(text, at: target)
+    await desk.compose(target)
+}
+
+@MainActor @Test func aFailedSendHoldsUpOnlyThatChat() async throws {
+    let office = Office(), desk = office.desk
+    await office.open()
+    office.fail = ["/elm/send"]
+    try await write("One", to: "elm", desk)
+    try await write("Two", to: "elm", desk)
+    #expect(desk.stopped(for: "elm")?.state == .notSent)
+    #expect(desk.localBubbles(for: "elm").map(\.status) == [.stopped, .waiting])
+
+    try await write("Hello", to: "ivy", desk)
+    #expect(office.posts == ["ivy: Hello"])
+    #expect(desk.stopped(for: "ivy") == nil && desk.canCompose)
+    #expect(desk.localBubbles(for: "ivy").map(\.status) == [.sent])
+    #expect(desk.unsent.map(\.text) == ["One"] && desk.unsentCount == 2)
+
+    office.fail = []
+    await desk.retrySubmission(try #require(desk.stopped(for: "elm")).id)
+    #expect(office.posts == ["ivy: Hello", "elm: One", "elm: Two"])
+    #expect(desk.unsent.isEmpty && desk.unsentCount == 0)
+}
+
+@MainActor @Test func twoPeopleCanEachHaveAFailedSend() async throws {
+    let office = Office(), desk = office.desk
+    await office.open()
+    office.fail = ["/send"]
+    try await write("For Ivy", to: "ivy", desk)
+    try await write("For Elm", to: "elm", desk)
+    #expect(desk.unsent.map(\.text) == ["For Elm", "For Ivy"])
+    desk.dismissChat(try #require(desk.stopped(for: "elm")).id)
+    #expect(desk.unsent.map(\.text) == ["For Ivy"])
+}
+
+@MainActor @Test func writingToSomeoneElseWhileAMessageIsOnItsWay() async throws {
+    let office = Office(), desk = office.desk
+    await office.open()
+    let ash = try #require(desk.destination)
+    desk.edit("For Ash", at: ash)
+    office.hold = { $0.hasSuffix("/ash/send") }
+    let send = Task { await desk.compose(ash) }
+    try await office.arrives("/ash/send")
+    try await write("For Fern", to: "fern", desk)
+    // Ash's message is not above it in this chat, so it doesn't claim to wait for one.
+    #expect(desk.localBubbles(for: "fern").map(\.status) == [.sending])
+    office.fail = ["/ash/send"]
+    office.hold = { _ in false }
+    await office.release("/ash/send")
+    await send.value
+    #expect(office.posts == ["fern: For Fern"])
+    #expect(desk.unsent.map(\.employee) == ["ash"])
+}
+
+@MainActor @Test func anEditedMessageKeepsItsPlace() async throws {
+    let office = Office(), desk = office.desk
+    await office.open()
+    office.fail = ["/elm/send"]
+    try await write("Frist", to: "elm", desk)
+    try await write("Second", to: "elm", desk)
+    let elm = try #require(desk.destination)
+    desk.edit("Third", at: elm)
+    let failed = try #require(desk.stopped(for: "elm"))
+    #expect(desk.canEdit(failed))
+    desk.editChat(failed.id)
+    #expect(desk.draft(at: elm) == "Frist\n\nThird") // Nothing he already wrote is lost.
+    #expect(desk.stopped(for: "elm")?.state == .held)
+    office.fail = []
+    desk.edit("First", at: elm)
+    await desk.compose(elm)
+    #expect(office.posts == ["elm: First", "elm: Second"])
+}
+
+@MainActor @Test func deletingAFailedMessageSendsNothingByItself() async throws {
+    let office = Office(), desk = office.desk
+    await office.open()
+    office.fail = ["/elm/send"]
+    try await write("One", to: "elm", desk)
+    try await write("Two", to: "elm", desk)
+    office.fail = []
+    desk.dismissChat(try #require(desk.stopped(for: "elm")).id)
+    #expect(desk.stopped(for: "elm")?.state == .held && office.posts.isEmpty)
+    try await write("Three", to: "elm", desk)
+    #expect(office.posts.isEmpty)
+    await desk.retrySubmission(try #require(desk.stopped(for: "elm")).id)
+    #expect(office.posts == ["elm: Two", "elm: Three"])
+}
+
+@MainActor @Test func aMessageThatMayHaveArrivedCannotBeEdited() async throws {
+    let office = Office(), desk = office.desk
+    await office.open()
+    office.hold = { $0.hasSuffix("/ash/send") }
+    let ash = try #require(desk.destination)
+    desk.edit("Pay it", at: ash)
+    let send = Task { await desk.compose(ash) }
+    try await office.arrives("/ash/send")
+    office.hold = { $0.hasSuffix("/ash/send") && office.posts.count == 1 }
+    await office.release("/ash/send") // the authorization
+    try await office.arrives("/ash/send")
+    office.fail = ["/ash/send"]
+    office.hold = { _ in false }
+    await office.release("/ash/send") // the message itself, whose answer is lost
+    await send.value
+    let sent = try #require(desk.stopped(for: "ash"))
+    #expect(sent.state == .unconfirmed && sent.canRetry && !desk.canEdit(sent))
+    desk.editChat(sent.id)
+    #expect(desk.stopped(for: "ash")?.id == sent.id && desk.draft(at: ash).isEmpty)
 }

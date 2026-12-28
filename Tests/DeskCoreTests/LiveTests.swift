@@ -276,17 +276,18 @@ import Testing
     await desk.compose(target)
     let sent = try #require(desk.outgoing)
     #expect(sent.state == .unconfirmed)
-    desk.edit("do not overwrite", at: target)
+    desk.edit("waits", at: target)
     await desk.compose(target)
-    #expect(desk.outgoing?.id == sent.id)
-    #expect(desk.draft(at: target) == "do not overwrite")
+    #expect(desk.outgoing?.id == sent.id && server.posts.count == 1)
+    #expect(desk.localBubbles(for: "fern").map(\.status) == [.stopped, .waiting])
     server.postStatus = 200
     server.paths.removeAll()
     await desk.retrySubmission(UUID())
     #expect(desk.outgoing?.state == .unconfirmed)
     await desk.retrySubmission(sent.id)
     #expect(server.paths == ["/api/v1/chat/fern/timeline"])
-    #expect(server.posts.last?["request_id"] as? String == sent.id.uuidString)
+    #expect(server.posts.compactMap { $0["text"] as? String } == ["lost receipt", "lost receipt", "waits"])
+    #expect(server.posts[1]["request_id"] as? String == sent.id.uuidString)
     #expect(desk.outgoing == nil)
 }
 

@@ -89,9 +89,11 @@ a display-only accepted preview (text and filename, not file bytes) until
 a matching human message ID arrives or chat
 is cleared. Do not interpret a missing echo as permission to retry.
 Serialize queued sends, using the returned thread for followers in the same
-batch. Pause on failure; an identical retry accepted by the server
-resumes the queue. Dismiss or history reconciliation leaves the next send
-on hold for manual confirmation. Human Desk history rows may include request_id (UUID)
+batch. A failure pauses only the messages to the same person; everyone else's
+still go out. An identical retry accepted by the server resumes that person's
+queue, and so does sending an edited copy, which takes the failed one's place.
+Never offer Edit for an unconfirmed message. Delete or history reconciliation
+leaves the next send on hold for manual confirmation. Human Desk history rows may include request_id (UUID)
 for reconciliation when a receipt was lost. Poll the active employee’s
 timeline every two seconds in foreground; refresh only that timeline
 immediately after send. Select an employee before their timeline arrives:
