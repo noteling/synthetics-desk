@@ -182,16 +182,16 @@ extension DeskSession {
 
     /// What the service offers. An older one has no such address, and Desk then shows no Settings.
     public func loadSettings() async {
-        guard paired, let (status, data) = await sideRequest(Self.settingsPath) else { return }
+        guard paired, let reply = await sideRequest(Self.settingsPath) else { return }
         struct Index: Decodable {
             let tabs: [SettingsBoard.Tab]
             let homes: [SettingsBoard.Home]
             let error: String?
         }
-        if status == 404 {
+        if reply.status == 404 {
             settings = SettingsBoard()
             settings.known = true
-        } else if status == 200, let index = try? JSONDecoder().decode(Index.self, from: data) {
+        } else if reply.status == 200, let index = try? JSONDecoder().decode(Index.self, from: reply.body) {
             settings.tabs = index.tabs
             settings.homes = index.homes
             settings.error = index.error
@@ -216,14 +216,12 @@ extension DeskSession {
         settings.root = nil
         settings.notice = nil
         settings.trouble = nil
-        let reply = await sideRequest(path(place))
-        guard settings.reading == id else { return }
+        guard let reply = await sideRequest(path(place)), settings.reading == id else { return }
         settings.reading = nil
         settings.busy = false
-        guard let (status, data) = reply else { settings.trouble = Self.settingsUnread; return }
-        if status == 200, show(data) != nil { return }
-        settings.trouble = status == 200 ? "This Desk is too old to show this file. Update Desk."
-            : words(data) ?? Self.settingsUnread
+        if reply.status == 200, show(reply.body) != nil { return }
+        settings.trouble = reply.status == 200 ? "This Desk is too old to show this file. Update Desk."
+            : words(reply.body) ?? Self.settingsUnread
     }
 
     public func undoSettings() {
@@ -248,20 +246,19 @@ extension DeskSession {
         settings.busy = true
         settings.notice = nil
         // The deployment's own check has 30 seconds, and the service needs a moment around it.
-        let reply = await sideRequest(path(place), body: body, limit: 45)
-        guard settings.place == place, settings.busy else { return }
+        guard let reply = await sideRequest(path(place), post: body, limit: 45) else { return }
         settings.busy = false
-        guard let (status, data) = reply else { settings.notice = .reload(Self.settingsLost); return }
-        switch status {
+        guard settings.place == place else { return }
+        switch reply.status {
         case 200:
-            guard let form = show(data), form.receipt == "saved" else {
+            guard let form = show(reply.body), form.receipt == "saved" else {
                 settings.notice = .reload(Self.settingsLost)
                 return
             }
             settings.notice = .saved(changed: form.rewritten == true)
-        case 409: settings.notice = .reload(words(data) ?? Self.settingsLost)
+        case 409: settings.notice = .reload(words(reply.body) ?? Self.settingsLost)
         case 400, 403, 404, 413, 422, 503:
-            settings.notice = .refused(words(data) ?? "Desk couldn’t save this. Nothing was changed.")
+            settings.notice = .refused(words(reply.body) ?? "Desk couldn’t save this. Nothing was changed.")
         default: settings.notice = .reload(Self.settingsLost)
         }
     }

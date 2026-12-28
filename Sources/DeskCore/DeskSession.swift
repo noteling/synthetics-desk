@@ -184,7 +184,6 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     }
 
     public var settings = SettingsBoard()
-
     public private(set) var inbox: Inbox? {
         didSet {
             pinBoard.update(inbox)
@@ -1046,25 +1045,28 @@ extension DeskSession {
         return response.statusCode == expecting ? body : nil
     }
 
-    /// One request beside the chat. Nil without a usable answer, or when this connection ended meanwhile.
-    func sideRequest(_ path: String, body: Data? = nil, limit: TimeInterval = 15) async -> (Int, Data)? {
-        guard let cookie else { return nil }
-        let id = pairing
-        var request = URLRequest(url: URL(string: origin + path)!, timeoutInterval: limit)
+    struct SideReply {
+        let status: Int // 0 when no reply came
+        let body: Data
+    }
+
+    /// One request beside the chat, with this session's cookie. Nil once the session it was for is over.
+    func sideRequest(_ path: String, post body: Data? = nil, limit: TimeInterval? = nil) async -> SideReply? {
+        let session = pairing
+        var request = URLRequest(url: URL(string: origin + path)!)
         request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        if let limit { request.timeoutInterval = limit }
         if let body {
             request.httpMethod = "POST"
             request.httpBody = body
             request.setValue(origin, forHTTPHeaderField: "Origin")
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
-        guard let (data, response) = try? await send(request), pairing == id,
-              response.url == request.url else { return nil }
-        if response.statusCode == 401 {
-            expireAfterSideRequest()
-            return nil
-        }
-        return (response.statusCode, data)
+        let reply = try? await send(request)
+        guard pairing == session, paired else { return nil }
+        guard let (data, response) = reply, response.url == request.url else { return SideReply(status: 0, body: Data()) }
+        guard response.statusCode != 401 else { expireAfterSideRequest(); return nil }
+        return SideReply(status: response.statusCode, body: data)
     }
 
     private func expireAfterSideRequest() {

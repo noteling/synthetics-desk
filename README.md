@@ -59,6 +59,8 @@ The goal: one window that shows what your employees need from you, and lets you 
 - **Blockers**: work that is stuck, on whom, and since when.
 - **You could**: suggestions from your employees, with yes or no.
 - **Chat**: talk with each employee, with history.
+- **Settings**: change your company's own settings files in a form, for example which sites an
+  employee may use. It only appears when your desk service has tabs registered.
 
 Messages can come from any source. The app is one more channel under the Synthetics
 channel contract, so a team's own Slack, email or other connector keeps working
