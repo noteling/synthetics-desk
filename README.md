@@ -167,8 +167,8 @@ continues the list; Return on an empty item ends it. ⌘Return always sends,
 also from a list or code block. Select text and use
 ⌘B or ⌘I for bold or italic. Markdown stays visible while writing;
 messages display formatting. Use backticks for code or triple backticks
-on separate lines for blocks. A green dot and “is typing…” indicate
-a queued or running response when the server provides that status.
+on separate lines for blocks. “Is typing…” means the employee has
+started on your message; “Waiting for” means it hasn’t been picked up yet.
 A message is not a tracked answer. Stored means accepted, not read.
 Send again while a message is pending to queue more in order. Accepted
 messages clear automatically. A failure pauses the queue. Dismiss only

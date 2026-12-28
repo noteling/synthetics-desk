@@ -377,3 +377,54 @@ import Testing
     #expect(wrong == 0 && unknown == 0)
     #expect(try #require(loaded) < .seconds(4))
 }
+
+@MainActor @Test func aSentMessageUnlocksDeskBeforeTheChatIsReadAgain() async throws {
+    let office = Office(), desk = office.desk
+    await office.open()
+    let ash = try #require(desk.destination)
+    desk.edit("One", at: ash)
+    office.hold = { $0.hasSuffix("/ash/timeline") }
+    let send = Task { await desk.compose(ash) }
+    try await office.arrives("/ash/timeline")
+    #expect(!desk.busy && desk.canCompose)
+    #expect(desk.localBubbles(for: "ash").map(\.text) == ["One"])
+    // A second message sent meanwhile goes out at once, and the first read can't unlock it early.
+    office.hold = { $0.hasSuffix("/ash/send") || $0.hasSuffix("/ash/timeline") }
+    desk.edit("Two", at: ash)
+    let second = Task { await desk.compose(ash) }
+    try await office.arrives("/ash/send")
+    await office.release("/ash/timeline")
+    await send.value
+    #expect(desk.busy)
+    office.hold = { _ in false }
+    await office.release("/ash/send")
+    await second.value
+    #expect(!desk.busy)
+    #expect(desk.localBubbles(for: "ash").map(\.text) == ["One", "Two"])
+}
+
+@MainActor @Test func peopleComeBeforeNeedsYou() async throws {
+    let office = Office(), desk = office.desk
+    office.hold = { $0.hasSuffix("/employees") || $0.hasSuffix("/timeline") }
+    let open = Task { await office.open() }
+    try await office.arrives("/employees")
+    #expect(desk.openingPeople)
+    await desk.pollPins()
+    #expect(office.count("/inbox") == 0)
+    await office.release("/employees")
+    try await office.arrives("/ash/timeline")
+    #expect(!desk.openingPeople) // the messages are still loading
+    await desk.pollPins()
+    #expect(office.count("/inbox") == 1)
+    await office.release("/ash/timeline")
+    await open.value
+}
+
+@MainActor @Test func needsYouStillLoadsWhenThePeopleListFails() async throws {
+    let office = Office(), desk = office.desk
+    office.fail = ["/employees"]
+    await office.open()
+    #expect(!desk.openingPeople)
+    await desk.pollPins()
+    #expect(office.count("/inbox") == 1)
+}

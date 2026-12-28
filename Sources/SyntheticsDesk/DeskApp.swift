@@ -150,8 +150,8 @@ private struct DeskView: View {
                                  : "Choose Refresh to reload chat or Admin to check your inbox.")
                         }
                     }
-                }.task(id: phase) {
-                    guard phase == .active else { return }
+                }.task(id: phase == .active && !desk.openingPeople) {
+                    guard phase == .active, !desk.openingPeople else { return }
                     while !Task.isCancelled {
                         await Task { await desk.pollPins() }.value
                         do { try await Task.sleep(for: .seconds(8)) } catch { return }

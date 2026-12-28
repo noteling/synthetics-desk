@@ -17,7 +17,7 @@ import Testing
         ]}
         """.utf8)
     })
-    #expect(busy.employees.rows.first?.typing(at: now) == "Ash is typing…")
+    #expect(busy.employees.rows.first?.typing(at: now) == "Waiting for Ash")
     #expect(busy.employee?.typing(at: now + 59) == "Fern is typing…")
     #expect(busy.employee?.typing(at: now + 60) == "Fern is typing… · working for 1m")
     #expect(busy.employee?.typing(at: now + 175) == "Fern is typing… · working for 2m")

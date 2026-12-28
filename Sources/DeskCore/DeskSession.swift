@@ -279,7 +279,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     // A background inbox read neither takes the composer lock nor displaces
     // chat history. Exclusive requests invalidate it before suspension.
     public func pollPins() async {
-        guard paired, !busy, editor == nil, pinReadID == nil else { return }
+        guard !openingPeople, paired, !busy, editor == nil, pinReadID == nil else { return }
         let id = UUID()
         pinReadID = id
         defer { if pinReadID == id { pinReadID = nil } }
@@ -507,8 +507,14 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         await readHistory { try await $0.refreshedHistory(using: $1) }
     }
 
+    private var openingID: UUID?
+    /// The first people list is on its way. Needs-you waits for it, so the two don't slow each other down.
+    public var openingPeople: Bool { openingID != nil }
+
     private func start() async {
         let id = UUID(), started = sidebarTime()
+        openingID = chat == nil ? id : nil
+        defer { if openingID == id { openingID = nil } }
         readID = id
         peopleReadID = nil
         do {
@@ -516,6 +522,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             guard readID == id else { return }
             chat = Conversations(people: people, replacing: chat)
             loaded(people, at: started)
+            openingID = nil // Not after the messages below: the list is what Needs-you waits for.
         } catch {
             guard readID == id else { return }
             readID = nil
@@ -867,23 +874,22 @@ extension DeskSession {
     // the accepted thread, never another null thread or a later selection.
     private func drain(_ first: ChatSubmission) async {
         busy = true
-        defer { batchTarget = nil; busy = false }
         if let target = destination, target.employee == first.employee {
             batchTarget = target
         }
         var next = first
         while true {
             await transmit(next, retry: next.state == .unconfirmed)
-            guard case .accepted(let thread, let id) = outgoing?.state else {
-                await refreshAfterSend()
-                return
-            }
+            guard case .accepted(let thread, let id) = outgoing?.state else { break }
             accepted.append(LocalBubble(next, acceptedID: id))
             outgoing = nil
-            if queued.isEmpty { await refreshAfterSend() }
-            guard paired, !queued.isEmpty else { return }
+            guard !queued.isEmpty else { break }
             next = dequeue(thread: thread)
         }
+        // The message has its answer. Reading the chat again must not keep Desk locked.
+        batchTarget = nil
+        busy = false
+        await refreshAfterSend()
     }
 }
 
