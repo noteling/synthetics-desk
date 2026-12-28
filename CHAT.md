@@ -143,8 +143,10 @@ A saved answer is a timeline row with `answered`: `{title, done}`, the request i
 answers. Its text is "Done" for a press without a note; the app shows only the line
 then. Until that row is read the app shows its own copy, matched by request_id so
 an answer never shows twice. The 0.3.0 service sends no such row: the copy
-then stays until Desk quits or the connection ends. An answer given elsewhere, such
-as Telegram, isn't shown.
+then stays until Desk quits or the connection ends. Turning `owner_questions` off
+while Desk is open removes the service's rows but not the app's own copies: those
+stay until the connection ends or chat access is refused. An answer given
+elsewhere, such as Telegram, isn't shown.
 
 ## Activity and formatting
 
