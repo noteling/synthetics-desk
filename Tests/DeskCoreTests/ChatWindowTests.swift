@@ -15,10 +15,12 @@ private func ids(_ range: Range<Int>) -> [String] { range.map { "m\($0)" } }
 @Test func olderMessagesReplaceNewerOnesInsteadOfPilingUp() {
     var window = ChatWindow()
     let loaded = ids(0..<100)
-    #expect(window.older(in: loaded))
+    let moved = window.older(in: loaded)
+    #expect(moved)
     #expect(window.range(in: loaded) == 0..<60) // m40, the oldest before, is still there
     #expect(!window.showsLatest(in: loaded))
-    #expect(!window.older(in: loaded)) // nothing older is loaded: fetch
+    let movedAgain = window.older(in: loaded)
+    #expect(!movedAgain) // nothing older is loaded: fetch
     // The next page arrives above m0. Nothing between the pages is skipped.
     let more = ids(-100..<100)
     window.added(above: "m0", in: more)
@@ -43,7 +45,8 @@ private func ids(_ range: Range<Int>) -> [String] { range.map { "m\($0)" } }
 
 @Test func aMessageThatIsGoneMeansTheLatest() {
     var window = ChatWindow()
-    #expect(window.older(in: ids(0..<100)))
+    let moved = window.older(in: ids(0..<100))
+    #expect(moved)
     #expect(window.showsLatest(in: ids(500..<600)))
 }
 
