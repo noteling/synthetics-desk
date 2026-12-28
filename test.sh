@@ -10,4 +10,7 @@ if [[ -d "$frameworks/Testing.framework" ]]; then
            -Xlinker -rpath -Xlinker "$frameworks"
            -Xlinker -rpath -Xlinker "$developer/usr/lib")
 fi
-swift test "${args[@]}" "$@"
+if [[ $# -gt 0 ]]; then swift test "${args[@]}" "$@"; exit; fi
+# This one keeps the main thread for seconds at a time. Beside it, tests with a time limit can fail for no fault of theirs.
+swift test "${args[@]}" --skip longChatSettles
+swift test "${args[@]}" --filter longChatSettles
