@@ -1,0 +1,153 @@
+import Foundation
+import Testing
+@testable import DeskCore
+
+@MainActor private final class Cards {
+    let id = "question-" + String(repeating: "1", count: 32)
+    var title = "Renew it", flags = #""answer":true,"approval":false,"do":true"#
+    var open = true, state = "ok"
+    /// What each POST gets: a status, or nil for a lost connection.
+    var answers = [Int?]()
+    var saves = [[String: Any]]()
+    var authStatus = 200
+    lazy var desk = DeskSession { [weak self] in
+        guard let self else { throw CancellationError() }
+        return try self.handle($0)
+    }
+
+    private func handle(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
+        let path = request.url!.path
+        func reply(_ code: Int, _ body: String) -> (Data, HTTPURLResponse) {
+            (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: nil,
+                headerFields: ["Set-Cookie": "desk=" + String(repeating: "a", count: 64)])!)
+        }
+        if path == "/pair" { return reply(303, "") }
+        if path.hasSuffix("/employees") {
+            return reply(200, #"{"path":"\#(path)","rows":[{"id":"cedar","name":"Cedar","route":"configured"}]}"#)
+        }
+        if path.hasSuffix("/timeline") { return reply(200, #"{"path":"\#(path)","rows":[]}"#) }
+        if path == "/api/v1/inbox" {
+            let row = """
+            {"id":"r","employee":"Cedar","employee_id":"cedar","home":"cedar","title":"\(title)","body":"[do] \(title)",\(flags),
+             "ref":{"kind":"question","id":"\(id)"}}
+            """
+            return reply(200, """
+            {"needs_you":[\(open ? row : "")],"worth_noticing":[],"blockers":[],"you_could":[],"questions_incomplete":false,
+             "team":[{"employee_id":"cedar","employee":"Cedar","state":"waiting","questions_state":"\(state)"}]}
+            """)
+        }
+        #expect(path == "/api/v1/chat/cedar/answer")
+        guard request.httpMethod == "POST" else { return reply(authStatus, #"{"nonce":"n","token":"t"}"#) }
+        saves.append(try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any])
+        guard let code = answers.isEmpty ? 200 : answers.removeFirst() else { throw URLError(.networkConnectionLost) }
+        if code == 200 { open = false }
+        return reply(code, code == 200 ? #"{"question":"\#(id)","receipt":"answered"}"# : "{}")
+    }
+
+    func card() async throws -> QuestionPin {
+        await desk.openChat("code", port: "9898")
+        await desk.pollPins()
+        return try #require(desk.pins(for: "cedar").first)
+    }
+}
+
+@MainActor @Test func doneClosesTheCardAndSaysSo() async throws {
+    let cards = Cards(), desk = cards.desk
+    let pin = try await cards.card()
+    #expect(!desk.canSendReply(pin, done: false)) // an empty reply says nothing; an empty note is fine
+    await desk.sendReply(pin, done: true)
+    let body = try #require(cards.saves.first)
+    #expect(cards.saves.count == 1 && body.count == 6)
+    #expect(body["done"] as? Bool == true && body["text"] as? String == "")
+    #expect(body["question"] as? String == cards.id)
+    #expect(desk.pins(for: "cedar").isEmpty)
+    #expect(desk.notice(for: "cedar")?.text("Cedar") == "Sent to Cedar")
+}
+
+@MainActor @Test func aLostConnectionIsCheckedBeforeAnythingIsSaid() async throws {
+    let cards = Cards(), desk = cards.desk
+    let pin = try await cards.card()
+    desk.editReply("Friday", for: pin)
+    cards.answers = [nil, 200]
+    await desk.sendReply(pin, done: false)
+    #expect(cards.saves.count == 2)
+    #expect(cards.saves[0]["request_id"] as? String == cards.saves[1]["request_id"] as? String)
+    #expect(cards.saves.allSatisfy { $0["text"] as? String == "Friday" && $0["done"] as? Bool == false })
+    #expect(desk.pins(for: "cedar").isEmpty)
+}
+
+@MainActor @Test func anUncertainAnswerCanOnlyBeRepeated() async throws {
+    let cards = Cards(), desk = cards.desk
+    let pin = try await cards.card()
+    desk.editReply("Friday", for: pin)
+    cards.answers = [nil, 503]
+    await desk.sendReply(pin, done: false)
+    #expect(desk.reply(to: pin)?.state == .unconfirmed)
+    desk.editReply("Monday", for: pin)
+    #expect(desk.replyDraft(for: pin) == "Friday" && !desk.canSendReply(pin, done: true))
+    cards.answers = [403]
+    await desk.retryReply(pin)
+    #expect(desk.reply(to: pin)?.state == .unconfirmed) // a later refusal says nothing about the first try
+    await desk.retryReply(pin)
+    #expect(Set(cards.saves.compactMap { $0["request_id"] as? String }).count == 1)
+    #expect(desk.pins(for: "cedar").isEmpty)
+}
+
+@MainActor @Test func aRefusedAnswerKeepsItsText() async throws {
+    let cards = Cards(), desk = cards.desk
+    let pin = try await cards.card()
+    desk.editReply("Friday", for: pin)
+    for (auth, posts) in [(503, 0), (403, 0), (200, 1)] {
+        cards.authStatus = auth
+        cards.answers = [403]
+        await desk.sendReply(pin, done: false)
+        #expect(cards.saves.count == posts)
+        #expect(desk.reply(to: pin)?.problem?.hasPrefix("Not sent.") == true)
+        #expect(desk.replyDraft(for: pin) == "Friday" && desk.canSendReply(pin, done: false))
+    }
+}
+
+@MainActor @Test(arguments: [true, false])
+func aRequestClosedElsewhereKeepsWhatHeWrote(whileSending: Bool) async throws {
+    let cards = Cards(), desk = cards.desk
+    let pin = try await cards.card()
+    desk.editReply("Friday", for: pin)
+    if whileSending {
+        cards.answers = [410]
+        await desk.sendReply(pin, done: false)
+        #expect(desk.notice(for: "cedar")?.sent == false)
+    } else {
+        cards.open = false
+        await desk.pollPins()
+    }
+    #expect(desk.pins(for: "cedar").isEmpty)
+    #expect(desk.recovery?.answer == "Friday" && desk.recovery?.home == "Cedar")
+}
+
+@MainActor @Test func aFailedReadIsNotAClosedRequest() async throws {
+    let cards = Cards(), desk = cards.desk
+    let pin = try await cards.card()
+    desk.editReply("Friday", for: pin)
+    cards.open = false
+    cards.state = "error"
+    await desk.pollPins()
+    #expect(desk.pins(for: "cedar").map { $0.item == nil } == [true])
+    #expect(desk.replyDraft(for: pin) == "Friday" && desk.recovery == nil)
+}
+
+@MainActor @Test func theServiceDecidesWhatACardOffers() async throws {
+    for (flags, reply, done, approval) in [
+        (#""answer":true,"approval":false,"do":false"#, true, false, false),
+        (#""answer":false,"approval":true,"do":false"#, false, false, true),
+        (#""answer":true,"approval":true,"do":true"#, false, false, true),
+        (#""answer":false,"approval":false,"do":true"#, false, false, false),
+        (#""since":null"#, false, false, false) // a service that knows nothing of this
+    ] {
+        let cards = Cards(), desk = cards.desk
+        cards.flags = flags
+        let pin = try await cards.card(), item = try #require(pin.item)
+        #expect(item.canReply == reply && item.asksToDo == done && item.needsApproval == approval)
+        desk.editReply("Yes", for: pin)
+        #expect(desk.canSendReply(pin, done: false) == reply && desk.canSendReply(pin, done: true) == done)
+    }
+}

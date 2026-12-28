@@ -265,6 +265,13 @@ private struct QuestionShelf: View {
         } else if let warning = desk.inbox?.shelfNote(for: person.id, name: person.name) {
             note(warning)
         }
+        if let notice = desk.notice(for: person.id) {
+            Label(notice.text(person.name), systemImage: notice.sent ? "checkmark" : "info.circle")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(notice.sent ? DeskStyle.good : DeskStyle.quiet)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16).padding(.top, 12)
+        }
         if !pins.isEmpty, desk.editor == nil {
             // The open one stays open when another is answered or arrives.
             let index = pins.firstIndex { $0.id == shown } ?? 0
@@ -301,6 +308,13 @@ private struct QuestionShelf: View {
                     Button("Review question") { Task { await desk.openPin(item) } }
                         .buttonStyle(.borderedProminent)
                         .disabled(desk.busy || desk.recovery != nil)
+                } else if item.canReply {
+                    CardAnswer(desk: desk, pin: pins[index], item: item).id(pins[index].id)
+                } else {
+                    Text(item.needsApproval
+                         ? "This needs your approval, which Desk can’t give. Reply where \(person.name) sent it to you, for example in Telegram."
+                         : "Reply in the message box below. This stays here until \(person.name) closes it.")
+                        .font(DeskStyle.small).foregroundStyle(DeskStyle.quiet)
                 }
             } else {
                 Text("This request can’t be read right now. Desk keeps trying.").font(DeskStyle.text)
@@ -335,5 +349,51 @@ private struct QuestionShelf: View {
         Button { shown = pins[index].id } label: { Image(systemName: symbol) }
             .buttonStyle(.plain).disabled(!pins.indices.contains(index))
             .help(label).accessibilityLabel(label)
+    }
+}
+
+/// The answer to one request, on its card. Either button closes the request.
+private struct CardAnswer: View {
+    let desk: DeskSession
+    let pin: QuestionPin
+    let item: Item
+
+    var body: some View {
+        let reply = desk.reply(to: pin), locked = reply?.state == .sending || reply?.state == .unconfirmed
+        TextField(item.asksToDo ? "Add a note (optional), or write a reply" : "Write a reply",
+                  text: Binding(get: { desk.replyDraft(for: pin) }, set: { desk.editReply($0, for: pin) }),
+                  axis: .vertical)
+            .textFieldStyle(.plain).font(DeskStyle.text).lineLimit(1...4)
+            .padding(8)
+            .background(DeskStyle.box, in: RoundedRectangle(cornerRadius: 7))
+            .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(DeskStyle.line) }
+            .disabled(locked)
+        if let problem = reply?.problem {
+            Label(problem, systemImage: "exclamationmark.circle.fill")
+                .font(.system(size: 13, weight: .medium)).foregroundStyle(DeskStyle.bad)
+        }
+        HStack(spacing: 8) {
+            if reply?.state == .unconfirmed {
+                Button("Try again") { Task { await desk.retryReply(pin) } }.buttonStyle(.borderedProminent)
+            } else {
+                if item.asksToDo {
+                    send("Done", done: true).buttonStyle(.borderedProminent)
+                    send("Send reply", done: false).buttonStyle(.bordered)
+                } else {
+                    send("Send reply", done: false).buttonStyle(.borderedProminent)
+                }
+            }
+            if reply?.state == .sending { ProgressView().controlSize(.small) }
+        }
+        // Its own line, so a narrow window wraps the words and never the buttons.
+        Text((item.asksToDo ? "Either one closes this." : "This closes the request.")
+             + " To ask something first, use the message box below.")
+            .font(DeskStyle.small).foregroundStyle(DeskStyle.quiet)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func send(_ title: String, done: Bool) -> some View {
+        Button(title) { Task { await desk.sendReply(pin, done: done) } }
+            .disabled(!desk.canSendReply(pin, done: done))
     }
 }

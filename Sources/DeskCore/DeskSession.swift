@@ -168,12 +168,18 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     public private(set) var chat: Conversations?
     public private(set) var chatError: ChatError?
     private var pinBoard = PinBoard()
+    private var replies = [QuestionPin.ID: CardReply]()
+    private var replyDrafts = [QuestionPin.ID: (employee: String, text: String)]()
+    private var notices = [String: CardNotice]()
     public func pins(for employee: String) -> [QuestionPin] {
         pinBoard.rows.filter { $0.employee == employee }
     }
 
     public private(set) var inbox: Inbox? {
-        didSet { pinBoard.update(inbox) }
+        didSet {
+            pinBoard.update(inbox)
+            keepLostReplies()
+        }
     }
     public private(set) var message: String? {
         didSet { if message != Reply.approvalRequired.description { approvalItem = nil } }
@@ -709,6 +715,9 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         sending = nil
         blocked.removeAll()
         replacing.removeAll()
+        replies.removeAll()
+        replyDrafts.removeAll()
+        notices.removeAll()
         editor = nil
         result = nil
         cookie = nil
@@ -1078,5 +1087,173 @@ extension DeskSession {
             return file
         }.value
         return current() ? verified : nil
+    }
+}
+
+/// An answer on its way from a "Needs you" card.
+public struct CardReply {
+    public enum State: Equatable { case sending, unconfirmed, failed(String) }
+    let request = UUID()
+    let question: String
+    public let text: String
+    public let done: Bool
+    public internal(set) var state = State.sending
+
+    public var problem: String? {
+        switch state {
+        case .sending: nil
+        case .unconfirmed: "Not sure this arrived. Trying again can’t send it twice."
+        case .failed(let reason): reason
+        }
+    }
+}
+
+public struct CardNotice {
+    let id = UUID()
+    public let sent: Bool
+    public func text(_ name: String) -> String {
+        sent ? "Sent to " + name : "This request was already answered or withdrawn, so your answer wasn’t sent."
+    }
+}
+
+// Separate from the message queue: an answer neither waits for a chat message nor holds one up.
+extension DeskSession {
+    public func reply(to pin: QuestionPin) -> CardReply? { replies[pin.id] }
+    public func replyDraft(for pin: QuestionPin) -> String { replyDrafts[pin.id]?.text ?? "" }
+
+    public func editReply(_ text: String, for pin: QuestionPin) {
+        // An answer that may have arrived can only be tried again as it was.
+        guard paired, replies[pin.id].map({ $0.state != .sending && $0.state != .unconfirmed }) ?? true else { return }
+        replies[pin.id] = nil
+        if text.isEmpty { replyDrafts[pin.id] = nil } else {
+            replyDrafts[pin.id] = (employee: pin.employee, text: text)
+        }
+    }
+
+    /// What became of the last answer to this person, for a few seconds after its card is gone.
+    public func notice(for employee: String) -> CardNotice? { notices[employee] }
+
+    public func canSendReply(_ pin: QuestionPin, done: Bool) -> Bool {
+        guard let item = pin.item, item.canReply, !done || item.asksToDo else { return false }
+        if case .sending? = replies[pin.id]?.state { return false }
+        if case .unconfirmed? = replies[pin.id]?.state { return false }
+        let text = replyDraft(for: pin).trimmingCharacters(in: .whitespacesAndNewlines)
+        // The service puts "Done" and a blank line in front of a note.
+        return text.isEmpty ? done : text.utf8.count <= (done ? 8186 : 8192) && !text.utf8.contains(0)
+    }
+
+    public func sendReply(_ pin: QuestionPin, done: Bool) async {
+        guard paired, canSendReply(pin, done: done) else { return }
+        let text = replyDraft(for: pin).trimmingCharacters(in: .whitespacesAndNewlines)
+        replies[pin.id] = CardReply(question: pin.id.question, text: text, done: done)
+        await deliverReply(pin)
+    }
+
+    public func retryReply(_ pin: QuestionPin) async {
+        guard paired, replies[pin.id]?.state == .unconfirmed else { return }
+        replies[pin.id]?.state = .sending
+        await deliverReply(pin, sentBefore: true)
+    }
+
+    private func deliverReply(_ pin: QuestionPin, sentBefore: Bool = false) async {
+        guard let reply = replies[pin.id] else { return }
+        let session = pairing
+        var maybeSaved = sentBefore, outcome = ReplyOutcome.unreachable
+        // A lost connection says nothing about whether it was saved. The same request again does,
+        // and can't save it twice.
+        for _ in 0..<2 {
+            outcome = await postReply(reply, to: pin.employee)
+            guard pairing == session, paired else { return }
+            if outcome == .lost { maybeSaved = true; continue }
+            break
+        }
+        switch outcome {
+        case .expired:
+            expireAfterSideRequest()
+        case .saved:
+            pinBoard.accept(pin.id)
+            replies[pin.id] = nil
+            replyDrafts[pin.id] = nil
+            show(CardNotice(sent: true), for: pin.employee, .seconds(4))
+            await pollPins()
+        case .closed:
+            pinBoard.accept(pin.id)
+            replies[pin.id] = nil
+            keepLostReply(pin.id)
+            show(CardNotice(sent: false), for: pin.employee, .seconds(10))
+        case .lost, .unreachable, .refused:
+            if maybeSaved {
+                replies[pin.id]?.state = .unconfirmed
+            } else {
+                replies[pin.id]?.state = .failed(outcome == .refused
+                    ? "Not sent. The service refused this answer." : "Not sent. Desk couldn’t reach the service on this Mac.")
+            }
+        }
+    }
+
+    private enum ReplyOutcome { case saved, closed, refused, expired, lost, unreachable }
+
+    private func postReply(_ reply: CardReply, to employee: String) async -> ReplyOutcome {
+        let url = URL(string: origin + "/api/v1/chat/" + employee + "/answer")!
+        var request = URLRequest(url: url)
+        request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        struct Auth: Decodable { let nonce, token: String }
+        struct Receipt: Decodable { let question, receipt: String }
+        struct Body: Encodable {
+            let nonce, token, question, text, request_id: String
+            let done: Bool
+        }
+        func outcome(_ status: Int) -> ReplyOutcome {
+            switch status {
+            case 401: .expired
+            case 404, 410: .closed
+            case 400..<500: .refused
+            default: .unreachable
+            }
+        }
+        guard let (data, response) = try? await send(request), response.url == url else { return .unreachable }
+        // Before the answer itself, 404 is about the person, not the question.
+        guard response.statusCode == 200 else {
+            return response.statusCode == 404 ? .refused : outcome(response.statusCode)
+        }
+        guard let auth = try? JSONDecoder().decode(Auth.self, from: data), !auth.nonce.isEmpty, !auth.token.isEmpty,
+              let body = try? JSONEncoder().encode(Body(nonce: auth.nonce, token: auth.token, question: reply.question,
+                                                        text: reply.text, request_id: reply.request.uuidString,
+                                                        done: reply.done)) else { return .unreachable }
+        request.httpMethod = "POST"
+        request.setValue(origin, forHTTPHeaderField: "Origin")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        guard let (bytes, answer) = try? await send(request), answer.url == url else { return .lost }
+        guard answer.statusCode == 200 else {
+            return answer.statusCode >= 500 ? .lost : outcome(answer.statusCode)
+        }
+        guard let receipt = try? JSONDecoder().decode(Receipt.self, from: bytes),
+              receipt.receipt == "answered", receipt.question == reply.question else { return .lost }
+        return .saved
+    }
+
+    private func show(_ notice: CardNotice, for employee: String, _ time: Duration) {
+        notices[employee] = notice
+        Task { [weak self] in
+            try? await Task.sleep(for: time)
+            guard let self, self.notices[employee]?.id == notice.id else { return }
+            self.notices[employee] = nil
+        }
+    }
+
+    // A request closed elsewhere takes its card away. What he had written on it stays to copy.
+    private func keepLostReplies() {
+        let open = Set(pinBoard.rows.map(\.id))
+        for key in replyDrafts.keys where !open.contains(key) {
+            if case .sending? = replies[key]?.state { continue }
+            replies[key] = nil
+            keepLostReply(key)
+        }
+    }
+
+    private func keepLostReply(_ key: QuestionPin.ID) {
+        guard recovery == nil, let draft = replyDrafts.removeValue(forKey: key) else { return }
+        recovery = Recovery(home: names[draft.employee] ?? key.home, answer: draft.text)
     }
 }

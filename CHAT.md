@@ -125,6 +125,20 @@ answer questions. New employee messages observed on active timeline refresh
 get a quiet inline badge until reopening; not a global unread count.
 Alert actions are fixture-only in AnswerTests; no OS notifications.
 
+### Answer on the card
+
+Card flags from the inbox: `answer` (this may be answered here), `do` (offer
+Done as well) and `approval` (never answered here). A missing flag means no.
+GET /api/v1/chat/{employee}/answer for nonce and token, then POST exactly
+`{nonce, token, question, text, done, request_id}` to the same path. With `done`
+the text is an optional note. 200 `{question, receipt:"answered"}`: saved, and
+the question is closed. 410: already answered or withdrawn, nothing saved.
+After a lost connection send the identical request once more: that settles
+whether it was saved and can't save it twice. Only then say it is uncertain,
+and offer nothing but the same request again. Keep his text when a request
+closes elsewhere. A card disappears only when the person's questions were read
+("ok") and it isn't among them.
+
 ## Activity and formatting
 
 A separate foreground poll reloads as many employee pages as are open,
