@@ -23,15 +23,19 @@ enum DeskLauncher {
 
 struct DeskApp: App {
     var body: some Scene {
-        Window("Synthetics Desk", id: "desk") {
+        Window(DeskView.development ? "Synthetics Desk · Development" : "Synthetics Desk", id: "desk") {
             DeskView().frame(minWidth: 720, minHeight: 480)
         }
         .defaultSize(width: 940, height: 760)
+        .windowStyle(.hiddenTitleBar)
     }
 }
 
 private struct DeskView: View {
-    @State private var desk = DeskSession(store: KeychainStore())
+    // TEMPORARY, see Development. It never reads or saves the owner's connection.
+    static let development = Development.isOn(CommandLine.arguments)
+    @State private var person = Development.Person.david
+    @State private var desk = DeskSession(store: DeskView.development ? nil : KeychainStore())
     @State private var port = "8766"
     @FocusState private var enteringCode: Bool
     @State private var code = ""
@@ -39,108 +43,51 @@ private struct DeskView: View {
     @State private var chat: Conversations?
     @State private var section = DeskSection.chat
     @State private var sampleError: String?
+    @State private var disconnecting = false
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                if sample != nil {
-                    Label("Sample · Replies stay here", systemImage: "wifi.slash")
-                    Spacer()
-                    if chat != nil {
-                        Picker("Section", selection: Binding(get: { chat?.section ?? .admin },
-                                                             set: { chat?.section = $0 })) {
-                            Text("Chat").tag(DeskSection.chat)
-                            Text("Admin").tag(DeskSection.admin)
-                        }.pickerStyle(.segmented).labelsHidden().frame(width: 160)
-                    }
-                    Button("Close sample") { sample = nil; chat = nil }
-                } else if desk.paired {
-                    Label("Local desk", systemImage: "tray")
-                    Spacer()
-                    Picker("Section", selection: $section) {
-                        Text("Chat").tag(DeskSection.chat)
-                        Text("Admin").tag(DeskSection.admin)
-                    }.pickerStyle(.segmented).labelsHidden().frame(width: 160)
-                    .disabled(desk.editor != nil || (desk.chat == nil && desk.chatError == nil))
-                    Button("Refresh") {
-                        Task {
-                            if section == .chat {
-                                await desk.chatRead(.start)
-                                await desk.pollPins()
-                            }
-                            else { await desk.refresh() }
-                        }
-                    }
-                        .disabled(desk.editor != nil)
-                    Button("Disconnect") { desk.disconnect() }.disabled(desk.editor != nil)
-                } else {
-                    SecureField("One-time pairing code", text: $code)
-                        .textFieldStyle(.roundedBorder)
-                        .focused($enteringCode)
-                        .defaultFocus($enteringCode, true)
-                    Text("Port")
-                    TextField("8766", text: $port)
-                        .accessibilityLabel("Answer Desk port")
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 64)
-                    Button("Pair") {
-                        let submitted = code, selectedPort = port
-                        code = ""
-                        section = .chat
-                        Task {
-                            await desk.openChat(submitted, port: selectedPort)
-                        }
-                    }
-                    .disabled(code.isEmpty)
-                    .keyboardShortcut(.defaultAction)
-                    Button("Try sample") {
-                        code = ""
-                        sampleError = nil
-                        sample = try? Sample.load()
-                        chat = try? Conversations(sample: ChatSample.load())
-                    }
-                }
-                if desk.busy { ProgressView().controlSize(.small) }
+            if Self.development { developmentStrip }
+            // In a chat these controls share the line with the person's name.
+            if !inChat {
+                bar
+                Divider()
             }
-            .disabled(desk.busy)
-            .padding(.horizontal, 16).padding(.vertical, 8)
-            .background(.bar)
-            Divider()
             if let message = desk.message, sample == nil {
                 HStack {
                     Text(message).foregroundStyle(.secondary)
                     if message == Reply.approvalRequired.description, let url = desk.approvalURL {
                         Link("Review in browser", destination: url)
                     }
-                }.padding(6)
+                }.modifier(TopStrip())
             }
             if let draft = desk.recovery {
                 HStack {
-                    Text("Draft for " + draft.home + " · Copy before dismissing")
+                    Text(draft.title)
                     ScrollView { Text(draft.answer).textSelection(.enabled) }.frame(height: 48)
                     Button("Dismiss draft") { desk.dismissRecovery() }
-                }.padding(6)
+                }.modifier(TopStrip())
             }
             if let sample {
                 if let chat, chat.section == .chat {
                     ChatBrowser(chat: chat, desk: nil, navigate: browseSample,
-                                admin: { self.chat?.section = .admin })
+                                admin: { self.chat?.section = .admin }, controls: AnyView(sampleControls))
                     if let sampleError { Text(sampleError) }
                 } else {
                     InboxView(inbox: sample.inbox, sample: sample, desk: desk)
                 }
             } else if desk.paired && section == .chat {
-                VStack {
+                VStack(spacing: 0) {
                     if let model = desk.chat {
                         if desk.chatError != nil {
-                            Text("Couldn’t refresh chat. Retrying…").font(.caption).foregroundStyle(.secondary)
+                            ChatTrouble()
                         }
                         ChatBrowser(chat: model, desk: desk, navigate: { action in
                             Task { await desk.chatRead(action) }
-                        }, admin: { section = .admin })
+                        }, admin: { section = .admin }, controls: AnyView(controls))
                     } else {
-                        if let sent = desk.outgoing { SubmissionView(desk: desk, sent: sent) }
+                        UnsentList(desk: desk)
                         ContentUnavailableView {
                             Label(desk.unreachable ? "Waiting for your desk on this Mac…"
                                       : desk.chatError?.description ?? "Opening chat…", systemImage: "bubble.left")
@@ -150,8 +97,8 @@ private struct DeskView: View {
                                  : "Choose Refresh to reload chat or Admin to check your inbox.")
                         }
                     }
-                }.task(id: phase) {
-                    guard phase == .active else { return }
+                }.task(id: phase == .active && !desk.openingPeople) {
+                    guard phase == .active, !desk.openingPeople else { return }
                     while !Task.isCancelled {
                         await Task { await desk.pollPins() }.value
                         do { try await Task.sleep(for: .seconds(8)) } catch { return }
@@ -160,11 +107,23 @@ private struct DeskView: View {
                     guard phase == .active else { return }
                     while !Task.isCancelled {
                         do { try await Task.sleep(for: .seconds(2)) } catch { return }
-                        // Stop scheduling on blur, but let an in-flight request
-                        // finish: URL cancellation would look like a read failure.
                         await Task { await desk.pollChat() }.value
                     }
+                }.task(id: phase) {
+                    guard phase == .active else { return }
+                    while !Task.isCancelled {
+                        // Stop scheduling on blur, but let an in-flight request
+                        // finish: URL cancellation would look like a read failure.
+                        let started = ContinuousClock.now
+                        await Task { await desk.pollPeople() }.value
+                        // Rest at least as long as the read took: a slow Mac needs fewer reads, not more.
+                        let rest = max(.seconds(2), ContinuousClock.now - started)
+                        do { try await Task.sleep(for: rest) } catch { return }
+                    }
                 }
+            } else if Self.development && !desk.paired {
+                ContentUnavailableView("Choose who is connecting", systemImage: "hammer",
+                                       description: Text("No code needed. Messages go only to Codex and Juniper as tests. Nothing you send here counts as an instruction or an approval."))
             } else if let title = desk.placeholder {
                 ContentUnavailableView {
                     Label(title, systemImage: desk.paired ? "tray" : "lock")
@@ -180,6 +139,14 @@ private struct DeskView: View {
                 InboxView(inbox: inbox, sample: nil, desk: desk)
             }
         }
+        .ignoresSafeArea(.container, edges: .top)
+        .confirmationDialog("Disconnect Desk?", isPresented: $disconnecting) {
+            Button("Disconnect", role: .destructive) { desk.disconnect() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("You’ll need a new code to connect again."
+                 + (desk.unsentCount > 0 ? " Messages that weren’t sent will be lost." : ""))
+        }
         .task { await desk.resume() }
         // A fresh presentation per editor, independent of the pin/list scroll
         // position. Only explicit editor actions may discard an uncertain retry.
@@ -190,13 +157,121 @@ private struct DeskView: View {
                 .disabled(desk.busy)
                 .interactiveDismissDisabled()
         }
-        .onChange(of: phase == .active && section == .chat, initial: true) { _, active in
-            desk.setSidebarActive(active)
-        }
         .onChange(of: section) { _, selected in
             if selected == .admin, desk.paired, desk.inbox == nil {
                 Task { await desk.refresh() }
             }
+        }
+    }
+
+    /// The chat has its own top line, once there is a chat to show.
+    private var inChat: Bool {
+        sample != nil ? chat?.section == .chat : desk.paired && section == .chat && desk.chat != nil
+    }
+
+    // TEMPORARY, see Development. Above everything and in its own color, on every screen.
+    private var developmentStrip: some View {
+        Label(desk.paired ? "Development · Test only · Connected as \(person.name), not verified"
+              : "Development · Test only", systemImage: "hammer.fill")
+            .font(.system(size: 12, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
+            .frame(maxWidth: .infinity).frame(height: 28)
+            .background(DeskStyle.development)
+    }
+
+    private var sampleControls: some View {
+        HStack(spacing: 12) {
+            Label("Sample · Replies stay here", systemImage: "wifi.slash").font(DeskStyle.small)
+                .foregroundStyle(DeskStyle.quiet).lineLimit(1)
+            if chat != nil {
+                sections(Binding(get: { chat?.section ?? .admin }, set: { chat?.section = $0 }))
+            }
+            Button("Close sample") { sample = nil; chat = nil }
+        }
+    }
+
+    private func sections(_ selected: Binding<DeskSection>) -> some View {
+        Picker("Section", selection: selected) {
+            Text("Chat").tag(DeskSection.chat)
+            Text("Admin").tag(DeskSection.admin)
+        }.pickerStyle(.segmented).labelsHidden().frame(width: 130)
+    }
+
+    private var controls: some View {
+        HStack(spacing: 12) {
+            if desk.busy { ProgressView().controlSize(.small) }
+            sections($section)
+                .disabled(desk.busy || desk.editor != nil || (desk.chat == nil && desk.chatError == nil))
+            Menu {
+                Button("Refresh", action: reload).keyboardShortcut("r", modifiers: .command)
+                    .disabled(desk.busy || desk.editor != nil)
+                Divider()
+                Button("Disconnect…") { disconnecting = true }.disabled(desk.busy || desk.editor != nil)
+            } label: {
+                Image(systemName: "ellipsis.circle").font(.system(size: 16))
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .help("Refresh or disconnect").accessibilityLabel("More")
+        }
+    }
+
+    private func reload() {
+        Task {
+            if section == .chat {
+                await desk.chatRead(.start)
+                await desk.pollPins()
+            } else { await desk.refresh() }
+        }
+    }
+
+    private var bar: some View {
+        HStack {
+            if sample != nil {
+                Spacer()
+                sampleControls
+            } else if desk.paired {
+                Text(section == .admin ? "Admin" : "Chat").font(DeskStyle.title)
+                Spacer()
+                controls
+            } else if Self.development {
+                Spacer()
+                Picker("Who is connecting?", selection: $person) {
+                    ForEach(Development.Person.allCases) { Text($0.name).tag($0) }
+                }.fixedSize()
+                Button("Connect") {
+                    section = .chat
+                    Task { await desk.openDevelopment(as: person) }
+                }.keyboardShortcut(.defaultAction).disabled(desk.busy)
+            } else {
+                pairing.disabled(desk.busy)
+                if desk.busy { ProgressView().controlSize(.small) }
+            }
+        }
+        .modifier(TopStrip()).frame(minHeight: 50)
+    }
+
+    @ViewBuilder private var pairing: some View {
+        SecureField("One-time pairing code", text: $code)
+            .textFieldStyle(.roundedBorder)
+            .focused($enteringCode)
+            .defaultFocus($enteringCode, true)
+        Text("Port")
+        TextField("8766", text: $port)
+            .accessibilityLabel("Answer Desk port")
+            .textFieldStyle(.roundedBorder)
+            .frame(width: 64)
+        Button("Pair") {
+            let submitted = code, selectedPort = port
+            code = ""
+            section = .chat
+            Task { await desk.openChat(submitted, port: selectedPort) }
+        }
+        .disabled(code.isEmpty)
+        .keyboardShortcut(.defaultAction)
+        Button("Try sample") {
+            code = ""
+            sampleError = nil
+            sample = try? Sample.load()
+            chat = try? Conversations(sample: ChatSample.load())
         }
     }
 
@@ -210,6 +285,22 @@ private struct DeskView: View {
             }
             sampleError = nil
         } catch { sampleError = (error as? ChatError ?? .invalid).description }
+    }
+}
+
+/// Above the chat when it can't be read. On its own so that a test can show it without the whole app.
+struct ChatTrouble: View {
+    var body: some View {
+        Text("Can’t update this chat right now. Trying again…").font(DeskStyle.small)
+            .foregroundStyle(DeskStyle.quiet).modifier(TopStrip())
+    }
+}
+
+/// A line at the top of the window, clear of its close and zoom buttons.
+private struct TopStrip: ViewModifier {
+    func body(content: Content) -> some View {
+        content.padding(.leading, 84).padding(.trailing, 16).padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -498,6 +589,7 @@ struct LiveAnswer: View {
                     TextField("Your answer", text: $draft, axis: .vertical)
                         .lineLimit(1...5)
                     Button("Send answer") { submit(draft) }
+                        .keyboardShortcut(.return, modifiers: .command)
                         .disabled((try? editor.question.submission(answer: draft)) == nil)
                 }
                 Button("Cancel") { desk.close() }

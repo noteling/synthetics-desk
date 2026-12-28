@@ -97,65 +97,6 @@ import Testing
     }
 }
 
-@MainActor @Test func sidebarFreshness() async {
-    let server = Backend(), desk = server.desk
-    desk.setSidebarActive(true)
-    await desk.pair("test", port: "9898")
-    await desk.chatRead(.start)
-    #expect(desk.sidebarInbox() != nil)
-    #expect(desk.sidebarInbox(at: .now + .seconds(7)) == nil)
-    desk.setSidebarActive(false)
-    #expect(desk.sidebarInbox() == nil)
-    await desk.pollPins()
-    await desk.chatRead(.poll)
-    desk.setSidebarActive(true)
-    #expect(desk.sidebarInbox() == nil)
-    await desk.pollPins()
-    await desk.chatRead(.employee("ash"))
-    #expect(desk.sidebarInbox() == nil)
-    await desk.chatRead(.poll)
-    #expect(desk.sidebarInbox() != nil)
-    server.status = 503
-    await desk.chatRead(.poll)
-    server.status = 200
-    await desk.chatRead(.employee("fern"))
-    #expect(desk.chatError == nil)
-    #expect(desk.sidebarInbox() == nil)
-    await desk.chatRead(.poll)
-    #expect(desk.sidebarInbox() != nil)
-    server.interrupt = {
-        desk.setSidebarActive(false)
-        desk.setSidebarActive(true)
-        await desk.pollPins()
-    }
-    await desk.chatRead(.poll)
-    #expect(desk.sidebarInbox() == nil)
-    await desk.chatRead(.poll)
-    #expect(desk.sidebarInbox() != nil)
-    desk.setSidebarActive(false)
-    desk.setSidebarActive(true)
-    await desk.chatRead(.poll)
-    #expect(desk.sidebarInbox() == nil)
-    await desk.pollPins()
-    #expect(desk.sidebarInbox() != nil)
-}
-
-@MainActor @Test func sidebarSlowReads() async {
-    let server = Backend(), desk = server.desk
-    var now = ContinuousClock.now
-    desk.sidebarTime = { now }
-    desk.setSidebarActive(true)
-    await desk.pair("test", port: "9898")
-    now += .seconds(16)
-    await desk.chatRead(.start)
-    #expect(desk.sidebarInbox(at: now) == nil)
-    await desk.pollPins()
-    #expect(desk.sidebarInbox(at: now) != nil)
-    server.interrupt = { now += .seconds(6) }
-    await desk.chatRead(.poll)
-    #expect(desk.sidebarInbox(at: now) == nil)
-}
-
 @MainActor @Test func livePages() async throws {
     let server = Backend(), desk = server.desk
     await desk.chatRead(.start)
@@ -224,7 +165,10 @@ import Testing
     #expect(desk.chat?.employee?.id == "ash")
     server.interrupt = { await desk.refresh() }
     await desk.chatRead(.employee("fern"))
-    #expect(desk.chat?.employee?.id == "ash")
+    // The inbox refresh cut this read short. The choice stands and the next poll loads it.
+    #expect(desk.chat?.employee?.id == "fern")
+    await desk.pollChat()
+    #expect(!desk.loadingHistory)
     let count = server.paths.count
     await desk.chatRead(.employee("../"))
     #expect(server.paths.count == count && desk.chatError == .invalid)
@@ -276,7 +220,7 @@ import Testing
     server.paths.removeAll()
     await desk.compose(new)
     #expect(desk.draft(at: new).isEmpty)
-    #expect(server.paths == ["/api/v1/chat/fern/timeline", "/api/v1/chat/employees"])
+    #expect(server.paths == ["/api/v1/chat/fern/timeline"])
     #expect(desk.outgoing == nil)
     await desk.chatRead(.moreHistory)
     #expect(desk.outgoing == nil)
@@ -332,17 +276,18 @@ import Testing
     await desk.compose(target)
     let sent = try #require(desk.outgoing)
     #expect(sent.state == .unconfirmed)
-    desk.edit("do not overwrite", at: target)
+    desk.edit("waits", at: target)
     await desk.compose(target)
-    #expect(desk.outgoing?.id == sent.id)
-    #expect(desk.draft(at: target) == "do not overwrite")
+    #expect(desk.outgoing?.id == sent.id && server.posts.count == 1)
+    #expect(desk.localBubbles(for: "fern").map(\.status) == [.stopped, .waiting])
     server.postStatus = 200
     server.paths.removeAll()
     await desk.retrySubmission(UUID())
     #expect(desk.outgoing?.state == .unconfirmed)
     await desk.retrySubmission(sent.id)
-    #expect(server.paths == ["/api/v1/chat/fern/timeline", "/api/v1/chat/employees"])
-    #expect(server.posts.last?["request_id"] as? String == sent.id.uuidString)
+    #expect(server.paths == ["/api/v1/chat/fern/timeline"])
+    #expect(server.posts.compactMap { $0["text"] as? String } == ["lost receipt", "lost receipt", "waits"])
+    #expect(server.posts[1]["request_id"] as? String == sent.id.uuidString)
     #expect(desk.outgoing == nil)
 }
 
@@ -360,13 +305,22 @@ import Testing
     #expect(desk.chatError == nil)
     server.status = 503
     await desk.chatRead(.employee("ash"))
-    #expect(desk.chat == nil)
+    #expect(desk.chat?.employee?.id == "ash" && desk.loadingHistory && desk.chatError == .unavailable)
+    server.status = 200
+    await desk.pollChat()
+    #expect(!desk.loadingHistory && desk.chatError == nil)
+}
+
+@MainActor func opened(_ sample: ChatSample) async throws -> Conversations {
+    var chat = Conversations(people: try await Conversations.people { try sample.read($0) }, replacing: nil)
+    chat.replace(history: try #require(try await chat.refreshedHistory { try sample.read($0) }))
+    return chat
 }
 
 @MainActor @Test func pollBridge() async throws {
     let sample = try ChatSample.load()
-    let start = try await Conversations.load(.start, from: nil) { try sample.read($0) }
-    let next = try await Conversations.load(.poll, from: start) { path in
+    var next = try await opened(sample)
+    let page = try await next.refreshedHistory { path in
         if path.hasSuffix("/timeline") || path.hasSuffix("?older=bridge") {
             let data = try sample.read("/api/v1/chat/fern/timeline")
             var json = try JSONSerialization.jsonObject(with: data) as! [String: Any]
@@ -384,18 +338,20 @@ import Testing
         }
         return try sample.read(path)
     }
+    next.replace(history: try #require(page))
     #expect(next.history?.older == "h1")
     #expect(next.timeline.map(\.id) == ["b","new"])
     #expect(next.timeline.first?.text == "updated")
-    let more = try await Conversations.load(.moreHistory, from: next) { try sample.read($0) }
-    #expect(more.timeline.map(\.id) == ["c","a","b","new"])
+    let more = try await next.olderHistory { try sample.read($0) }
+    next.replace(history: try #require(more))
+    #expect(next.timeline.map(\.id) == ["c","a","b","new"])
 }
 
 @MainActor @Test func pollLargeGap() async throws {
     let sample = try ChatSample.load()
-    let start = try await Conversations.load(.start, from: nil) { try sample.read($0) }
+    var next = try await opened(sample)
     var count = 0
-    let next = try await Conversations.load(.poll, from: start) { path in
+    let page = try await next.refreshedHistory { path in
         if !path.contains("/timeline") { return try sample.read(path) }
         let data = try sample.read("/api/v1/chat/fern/timeline")
         var json = try JSONSerialization.jsonObject(with: data) as! [String: Any]
@@ -408,6 +364,7 @@ import Testing
         json["older"] = "p\(count)"
         return try JSONSerialization.data(withJSONObject: json)
     }
+    next.replace(history: try #require(page))
     #expect(next.timeline.map(\.id) == ["m4","m3","m2","m1"])
     #expect(next.history?.older == "p4")
 }

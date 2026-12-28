@@ -24,6 +24,14 @@ public struct Inbox: Decodable {
         }
     }
 
+    /// The same in one line for the chat. Without it a missing request would look like none.
+    public func shelfNote(for employee: String, name: String) -> String? {
+        guard shelfWarning(for: employee) != nil else { return nil }
+        let state = teamRows?.first { $0.id == employee }?.member.questions_state
+        return state == "not_shared" ? "\(name)’s requests don’t show here"
+            : "Can’t check whether \(name) needs you right now"
+    }
+
     let team: TeamSnapshot?
     public let snapshotID = UUID()
 
@@ -84,8 +92,22 @@ public struct Item: Decodable, Identifiable, Equatable {
     // open an otherwise identical v2 card.
     private enum CodingKeys: String, CodingKey {
         case id, employee, home, title, employee_id, body, timestamp, ref, waiting_for, since, wake_at, on_whom
+        case answer, approval, toDo = "do"
     }
+    // What this card may offer. Older services say nothing, which means none of it.
+    private(set) var answer, approval, toDo: Bool?
     public fileprivate(set) var readOnly = false
+
+    /// The request after its title. A shortened title is repeated in full.
+    public var details: String? {
+        guard let body else { return nil }
+        let lines = body.components(separatedBy: .newlines)
+        let short = title.hasSuffix("…"), start = short ? String(title.dropLast()) : title
+        let rest = lines.firstIndex { $0.contains(start) }
+            .map { lines[($0 + (short ? 0 : 1))...].joined(separator: "\n") } ?? body
+        let text = rest.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
 
     public var waitStart: String { since ?? "Unknown" }
 }
@@ -105,6 +127,13 @@ public struct Sample: Decodable {
 
 extension Item {
     public var canAnswer: Bool { !readOnly && validQuestionTarget }
+
+    /// Answer on the card itself. The service checks again, and never lets Desk decide an approval.
+    public var canReply: Bool {
+        readOnly && answer == true && approval != true && validQuestionTarget && employee_id.map(valid) == true
+    }
+    public var asksToDo: Bool { canReply && toDo == true }
+    public var needsApproval: Bool { approval == true }
 
     var validQuestionTarget: Bool {
         ref.kind == "question" && [home, ref.id].allSatisfy { part in

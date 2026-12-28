@@ -163,11 +163,12 @@ Paired chat requires an engine with [direct chat](CHAT.md) enabled. If
 unavailable, choose **Admin** to keep using the inbox. Select an employee,
 type up to 8192 UTF-8 bytes, then **Send** or press Return.
 Shift-Return adds a line. Start a line with `1. ` or `- ` and Return
-continues the list; Return on an empty item ends it. Select text and use
+continues the list; Return on an empty item ends it. ⌘Return always sends,
+also from a list or code block. Select text and use
 ⌘B or ⌘I for bold or italic. Markdown stays visible while writing;
 messages display formatting. Use backticks for code or triple backticks
-on separate lines for blocks. A green dot and “is typing…” indicate
-a queued or running response when the server provides that status.
+on separate lines for blocks. “Is typing…” means the employee has
+started on your message; “Waiting for” means it hasn’t been picked up yet.
 A message is not a tracked answer. Stored means accepted, not read.
 Send again while a message is pending to queue more in order. Accepted
 messages clear automatically. A failure pauses the queue. Dismiss only
@@ -178,6 +179,13 @@ first; **Retry identical message** uses the original request ID. Dismiss
 does not recall a message, and sending again as new may duplicate it.
 Drafts and retries live only in memory for this pairing. The active employee’s
 chat refreshes every two seconds in foreground; changes can reset
-pagination. **Refresh** in Chat reloads employees and selects the first.
+pagination. **Refresh** in Chat reloads employees and keeps the one you chose.
+
+The employee you click is selected at once; their messages follow. Chats you
+already opened show immediately and refresh behind that. You can choose
+someone else while a message is still being sent: it keeps its recipient.
+Each employee’s status is the last one Desk read. Older than a minute, it
+fades and says how old it is. “…” means the first status hasn’t arrived yet;
+“?” means Desk can’t read that employee’s status.
 
 License: Apache-2.0.

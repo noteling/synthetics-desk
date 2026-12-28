@@ -118,4 +118,7 @@ private func snapshot(_ team: String) throws -> Inbox {
     #expect(inbox.shelfWarning(for: "e") == "Questions may be incomplete")
     #expect(inbox.shelfWarning(for: "missing") == "Questions may be incomplete")
     #expect(try read("null", marker: "").shelfWarning(for: "a") == nil)
+    #expect(inbox.shelfNote(for: "a", name: "Alex") == "Can’t check whether Alex needs you right now")
+    #expect(inbox.shelfNote(for: "b", name: "Alex") == nil)
+    #expect(inbox.shelfNote(for: "d", name: "Dev") == "Dev’s requests don’t show here")
 }

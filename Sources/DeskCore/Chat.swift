@@ -36,8 +36,10 @@ public struct ChatEmployee: Decodable, Identifiable, Equatable {
     }
     private let processing: Processing?
 
+    /// "Typing" only once this person has started on the message. Until then it's just waiting for them.
     public func typing(at now: Date) -> String? {
-        guard let processing, ["queued", "running"].contains(processing.state) else { return nil }
+        if processing?.state == "queued" { return "Waiting for " + name }
+        guard processing?.state == "running" else { return nil }
         let label = name + " is typing…"
         guard let minutes = runningMinutes(at: now) else { return label }
         return label + " · working for \(minutes)m"
@@ -115,7 +117,12 @@ public struct ChatPage<Row: Identifiable & Decodable> where Row.ID == String {
         }
         let fresh = Set(page.rows.map(\.id))
         rows = page.rows + rows.filter { !fresh.contains($0.id) }
+        // A chat left open for days: drop what polling piled up and start again from the newest page.
+        // Not once an older page was fetched, which would take away what he is reading.
+        if pageCount == 1, rows.count > Self.piled { self = page }
     }
+
+    static var piled: Int { 500 }
 
     private(set) var pageCount = 0
     private var seen = Set<String>()
