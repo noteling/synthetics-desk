@@ -80,6 +80,8 @@ public struct ChatMessage: Decodable, Identifiable, Equatable {
     public let receipt: Receipt
     public let parent: String?
     public let request_id: UUID?
+    /// The request this row answered, for an answer given on its card.
+    public internal(set) var answered: String?
     public private(set) var display_ack: Bool?
     private(set) var attachments: MediaList?
     public var media: Media? { attachments?.item }

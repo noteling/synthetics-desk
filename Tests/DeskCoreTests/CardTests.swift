@@ -9,7 +9,10 @@ import Testing
     /// What each POST gets: a status, or nil for a lost connection.
     var answers = [Int?]()
     var saves = [[String: Any]]()
-    var authStatus = 200
+    var authStatus = 200, timelineStatus = 200
+    /// Both people's messages, newest first, as (id, time).
+    var messages = [(String, String)]()
+    var older = false
     lazy var desk = DeskSession { [weak self] in
         guard let self else { throw CancellationError() }
         return try self.handle($0)
@@ -23,9 +26,15 @@ import Testing
         }
         if path == "/pair" { return reply(303, "") }
         if path.hasSuffix("/employees") {
-            return reply(200, #"{"path":"\#(path)","rows":[{"id":"cedar","name":"Cedar","route":"configured"}]}"#)
+            return reply(200, #"{"path":"\#(path)","rows":[{"id":"cedar","name":"Cedar","route":"configured"},{"id":"fern","name":"Fern","route":"configured"}]}"#)
         }
-        if path.hasSuffix("/timeline") { return reply(200, #"{"path":"\#(path)","rows":[]}"#) }
+        if path.hasSuffix("/timeline") {
+            let rows = messages.map { id, time in
+                #"{"id":"\#(id)","time":"\#(time)","text":"Hi","channel":"Desk","direction":"employee","kind":"message","receipt":"unavailable"}"#
+            }
+            let cursor = older ? "\"next\"" : "null", all = rows.joined(separator: ",")
+            return reply(timelineStatus, #"{"path":"\#(path)","older":\#(cursor),"rows":[\#(all)]}"#)
+        }
         if path == "/api/v1/inbox" {
             let row = """
             {"id":"r","employee":"Cedar","employee_id":"cedar","home":"cedar","title":"\(title)","body":"[do] \(title)",\(flags),
@@ -164,4 +173,85 @@ func aRequestClosedElsewhereKeepsWhatHeWrote(whileSending: Bool) async throws {
         desk.editReply("Yes", for: pin)
         #expect(desk.canSendReply(pin, done: false) == reply && desk.canSendReply(pin, done: true) == done)
     }
+}
+
+private let past = "2020-01-01T00:00:00Z", future = "2100-01-01T00:00:00.123456Z"
+
+@MainActor private func shown(_ desk: DeskSession) throws -> [ChatMessage] {
+    desk.transcript(of: try #require(desk.chat))
+}
+
+@MainActor @Test func anAnswerStaysInTheChatWhereItWasGiven() async throws {
+    let cards = Cards(), desk = cards.desk
+    cards.messages = [("a", past)]
+    let pin = try await cards.card()
+    desk.editReply("Friday", for: pin)
+    #expect(try shown(desk).map(\.id) == ["a"]) // a draft is not an answer
+    await desk.sendReply(pin, done: false)
+    let answer = try #require(try shown(desk).last)
+    #expect(answer.text == "Friday" && answer.direction == .human && answer.answered == "Answer to: Renew it")
+    // A later message goes below it, and reading the chat again doesn't take it away.
+    cards.messages = [("b", future), ("a", past)]
+    await desk.pollChat()
+    #expect(try shown(desk).map(\.id) == ["a", answer.id, "b"])
+    // It belongs to this person only, and is still there on coming back.
+    await desk.chatRead(.employee("fern"))
+    #expect(try shown(desk).map(\.id) == ["a", "b"])
+    await desk.chatRead(.employee("cedar"))
+    #expect(try shown(desk).map(\.id) == ["a", answer.id, "b"])
+}
+
+@MainActor @Test(arguments: ["", "Used the new card"])
+func doneStaysInTheChatToo(note: String) async throws {
+    let cards = Cards(), desk = cards.desk
+    let pin = try await cards.card()
+    desk.editReply(note, for: pin)
+    await desk.sendReply(pin, done: true)
+    let rows = try shown(desk)
+    #expect(rows.map(\.text) == [note] && rows.first?.answered == "Marked done: Renew it")
+}
+
+@MainActor @Test func onlyASavedAnswerIsShownAndOnlyOnce() async throws {
+    for answers in [[403], [410], [nil, nil]] as [[Int?]] {
+        let cards = Cards(), desk = cards.desk
+        let pin = try await cards.card()
+        desk.editReply("Friday", for: pin)
+        cards.answers = answers
+        await desk.sendReply(pin, done: false)
+        #expect(try shown(desk).isEmpty, "\(answers)")
+        guard answers.count == 2 else { continue }
+        await desk.retryReply(pin)
+        #expect(cards.saves.count == 3)
+        #expect(try shown(desk).map(\.text) == ["Friday"])
+    }
+}
+
+@MainActor @Test func anAnswerOlderThanTheLoadedPageWaitsForItsOwn() async throws {
+    let cards = Cards(), desk = cards.desk
+    let pin = try await cards.card()
+    desk.editReply("Friday", for: pin)
+    await desk.sendReply(pin, done: false)
+    cards.messages = [("b", future)]
+    cards.older = true
+    await desk.pollChat()
+    #expect(try shown(desk).map(\.id) == ["b"]) // at the top it would look like the start of the chat
+    cards.older = false
+    await desk.chatRead(.start)
+    #expect(try shown(desk).map(\.text) == ["Friday", "Hi"])
+}
+
+/// 401: the connection ended. 403: chat was turned off. Neither may leave anything behind.
+@MainActor @Test(arguments: [401, 403])
+func answersGoWithAccess(status: Int) async throws {
+    let cards = Cards(), desk = cards.desk
+    let pin = try await cards.card()
+    desk.editReply("Friday", for: pin)
+    await desk.sendReply(pin, done: false)
+    try #require(try shown(desk).count == 1)
+    cards.timelineStatus = status
+    await desk.pollChat()
+    #expect(desk.chat == nil)
+    cards.timelineStatus = 200
+    if status == 401 { await desk.openChat("code", port: "9898") } else { await desk.chatRead(.start) }
+    #expect(try shown(desk).isEmpty)
 }

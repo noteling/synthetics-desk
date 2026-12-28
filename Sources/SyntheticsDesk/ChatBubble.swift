@@ -75,6 +75,11 @@ struct ChatBubble: View {
                        fullTime: clock.full(message.time),
                        header: message.direction.turn(after: previous).header || day != nil || !close || newReply) {
                 if newReply { Pill(text: "New", back: .accentColor, front: .white) }
+                if let answered = message.answered {
+                    Label { Text(verbatim: answered).lineLimit(2) } icon: { Image(systemName: "hand.raised.fill") }
+                        .font(DeskStyle.small).foregroundStyle(DeskStyle.quiet)
+                        .help(answered)
+                }
                 content.background { if observeReply { watcher } }
                 if let status {
                     Text(status).font(DeskStyle.small)

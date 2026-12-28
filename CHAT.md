@@ -139,6 +139,10 @@ and offer nothing but the same request again. Keep his text when a request
 closes elsewhere. A card disappears only when the person's questions were read
 ("ok") and it isn't among them.
 
+The timeline leaves card answers out, so the app shows a saved one itself, at the
+time he pressed the button and with the request it answers. Memory only: it goes
+with the connection, or when Desk quits. An answer given elsewhere isn't shown.
+
 ## Activity and formatting
 
 A separate foreground poll reloads as many employee pages as are open,

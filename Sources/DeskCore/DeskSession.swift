@@ -172,6 +172,25 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     private var replies = [QuestionPin.ID: CardReply]()
     private var replyDrafts = [QuestionPin.ID: (employee: String, text: String)]()
     private var notices = [String: CardNotice]()
+    /// What he answered on cards, by person. The service leaves these out of the chat, so they are
+    /// kept here, in memory only, until the connection ends.
+    private var answers = [String: [ChatMessage]]()
+
+    /// The loaded messages, oldest first, with his card answers where they belong in time.
+    public func transcript(of chat: Conversations) -> [ChatMessage] {
+        var rows = chat.timeline
+        guard let person = chat.employee, let history = chat.history else { return rows }
+        for answer in answers[person.id] ?? [] {
+            guard let written = MessageClock.date(answer.time) else { continue }
+            // A time that can't be read says nothing against the order the service gave.
+            let before = rows.lastIndex { row in MessageClock.date(row.time).map { $0 <= written } ?? true }
+            // Older than everything loaded: it waits for the page it belongs to.
+            if before == nil, history.older != nil { continue }
+            rows.insert(answer, at: before.map { $0 + 1 } ?? 0)
+        }
+        return rows
+    }
+
     public func pins(for employee: String) -> [QuestionPin] {
         pinBoard.rows.filter { $0.employee == employee }
     }
@@ -672,6 +691,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             peopleReadID = nil
             chat = nil
             accepted.removeAll()
+            answers.removeAll()
             dots = ReplyDots()
             statuses.forgetPeople()
         }
@@ -725,6 +745,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         replies.removeAll()
         replyDrafts.removeAll()
         notices.removeAll()
+        answers.removeAll()
         editor = nil
         result = nil
         cookie = nil
@@ -1113,7 +1134,8 @@ extension DeskSession {
 public struct CardReply {
     public enum State: Equatable { case sending, unconfirmed, failed(String) }
     let request = UUID()
-    let question: String
+    let written = Date()
+    let question, title: String
     public let text: String
     public let done: Bool
     public internal(set) var state = State.sending
@@ -1124,6 +1146,17 @@ public struct CardReply {
         case .unconfirmed: "Not sure this arrived. Trying again can’t send it twice."
         case .failed(let reason): reason
         }
+    }
+}
+
+extension ChatMessage {
+    init(_ reply: CardReply) {
+        let clock = ISO8601DateFormatter()
+        clock.formatOptions.insert(.withFractionalSeconds)
+        self.init(id: "answer-" + reply.request.uuidString, time: clock.string(from: reply.written),
+                  text: reply.text, channel: "Desk", direction: .human, kind: .message, receipt: .accepted,
+                  parent: nil, request_id: reply.request,
+                  answered: (reply.done ? "Marked done: " : "Answer to: ") + reply.title)
     }
 }
 
@@ -1163,7 +1196,7 @@ extension DeskSession {
     public func sendReply(_ pin: QuestionPin, done: Bool) async {
         guard paired, canSendReply(pin, done: done) else { return }
         let text = replyDraft(for: pin).trimmingCharacters(in: .whitespacesAndNewlines)
-        replies[pin.id] = CardReply(question: pin.id.question, text: text, done: done)
+        replies[pin.id] = CardReply(question: pin.id.question, title: pin.item?.title ?? "", text: text, done: done)
         await deliverReply(pin)
     }
 
@@ -1189,6 +1222,7 @@ extension DeskSession {
         case .expired:
             expireAfterSideRequest()
         case .saved:
+            answers[pin.employee, default: []].append(ChatMessage(reply))
             pinBoard.accept(pin.id)
             replies[pin.id] = nil
             replyDrafts[pin.id] = nil
