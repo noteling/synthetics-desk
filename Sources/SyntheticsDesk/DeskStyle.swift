@@ -104,7 +104,7 @@ struct Pill: View {
     let front: Color
 
     static func needsYou(_ count: Int) -> Pill {
-        Tag(text: count > 1 ? "Needs you · \(count)" : "Needs you", back: DeskStyle.amber, front: DeskStyle.onAmber)
+        Pill(text: count > 1 ? "Needs you · \(count)" : "Needs you", back: DeskStyle.amber, front: DeskStyle.onAmber)
     }
 
     var body: some View {

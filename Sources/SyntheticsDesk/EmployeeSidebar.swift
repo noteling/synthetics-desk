@@ -92,7 +92,7 @@ struct EmployeeSidebar: View {
             }
             Spacer(minLength: 0)
             if unsent.contains(row.id) {
-                Tag(text: "Not sent", back: DeskStyle.bad, front: DeskStyle.page)
+                Pill(text: "Not sent", back: DeskStyle.bad, front: DeskStyle.page)
             } else if waiting > 0 {
                 Pill.needsYou(waiting)
             }

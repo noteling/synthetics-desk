@@ -73,7 +73,7 @@ struct ChatBubble: View {
             MessageRow(avatar: avatar, name: mine ? "You" : name, time: clock.time(message.time),
                        fullTime: clock.full(message.time),
                        header: message.direction.turn(after: previous).header || day != nil || !close || newReply) {
-                if newReply { Tag(text: "New", back: .accentColor, front: .white) }
+                if newReply { Pill(text: "New", back: .accentColor, front: .white) }
                 content.background { if observeReply { watcher } }
                 if let status {
                     Text(status).font(DeskStyle.small)
