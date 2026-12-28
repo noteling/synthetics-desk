@@ -12,6 +12,13 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         return config
     }
 
+    /// URLRequest's own default is 60 seconds, so only a request that names another limit gets it.
+    static func configuration(for request: URLRequest) -> URLSessionConfiguration {
+        let config = configuration()
+        if request.timeoutInterval != 60 { config.timeoutIntervalForRequest = request.timeoutInterval }
+        return config
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest,
@@ -20,7 +27,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     }
 
     static func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let session = URLSession(configuration: configuration(), delegate: DeskTransport(), delegateQueue: nil)
+        let session = URLSession(configuration: configuration(for: request), delegate: DeskTransport(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         let (body, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
@@ -175,6 +182,8 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     public func pins(for employee: String) -> [QuestionPin] {
         pinBoard.rows.filter { $0.employee == employee }
     }
+
+    public var settings = SettingsBoard()
 
     public private(set) var inbox: Inbox? {
         didSet {
@@ -735,6 +744,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         readID = nil
         chat = nil
         chatError = nil
+        settings = SettingsBoard()
         return removed
     }
 }
@@ -1034,6 +1044,27 @@ extension DeskSession {
               response.url == request.url else { return nil }
         if response.statusCode == 401 { expireAfterSideRequest() }
         return response.statusCode == expecting ? body : nil
+    }
+
+    /// One request beside the chat. Nil without a usable answer, or when this connection ended meanwhile.
+    func sideRequest(_ path: String, body: Data? = nil, limit: TimeInterval = 15) async -> (Int, Data)? {
+        guard let cookie else { return nil }
+        let id = pairing
+        var request = URLRequest(url: URL(string: origin + path)!, timeoutInterval: limit)
+        request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        if let body {
+            request.httpMethod = "POST"
+            request.httpBody = body
+            request.setValue(origin, forHTTPHeaderField: "Origin")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        guard let (data, response) = try? await send(request), pairing == id,
+              response.url == request.url else { return nil }
+        if response.statusCode == 401 {
+            expireAfterSideRequest()
+            return nil
+        }
+        return (response.statusCode, data)
     }
 
     private func expireAfterSideRequest() {
