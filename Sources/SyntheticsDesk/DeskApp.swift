@@ -23,7 +23,7 @@ enum DeskLauncher {
 
 struct DeskApp: App {
     var body: some Scene {
-        Window("Synthetics Desk", id: "desk") {
+        Window(DeskView.development ? "Synthetics Desk · Development" : "Synthetics Desk", id: "desk") {
             DeskView().frame(minWidth: 720, minHeight: 480)
         }
         .defaultSize(width: 940, height: 760)
@@ -31,7 +31,10 @@ struct DeskApp: App {
 }
 
 private struct DeskView: View {
-    @State private var desk = DeskSession(store: KeychainStore())
+    // TEMPORARY, see Development. It never reads or saves the owner's connection.
+    static let development = Development.isOn(CommandLine.arguments)
+    @State private var person = Development.Person.david
+    @State private var desk = DeskSession(store: DeskView.development ? nil : KeychainStore())
     @State private var port = "8766"
     @FocusState private var enteringCode: Bool
     @State private var code = ""
@@ -56,7 +59,11 @@ private struct DeskView: View {
                     }
                     Button("Close sample") { sample = nil; chat = nil }
                 } else if desk.paired {
-                    Label("Local desk", systemImage: "tray")
+                    if Self.development {
+                        Label("Development · Test only · Connected as \(person.name), not verified", systemImage: "hammer")
+                    } else {
+                        Label("Local desk", systemImage: "tray")
+                    }
                     Spacer()
                     Picker("Section", selection: $section) {
                         Text("Chat").tag(DeskSection.chat)
@@ -74,6 +81,16 @@ private struct DeskView: View {
                     }
                         .disabled(desk.editor != nil)
                     Button("Disconnect") { desk.disconnect() }.disabled(desk.editor != nil)
+                } else if Self.development {
+                    Label("Development · Test only", systemImage: "hammer")
+                    Spacer()
+                    Picker("Who is connecting?", selection: $person) {
+                        ForEach(Development.Person.allCases) { Text($0.name).tag($0) }
+                    }.fixedSize()
+                    Button("Connect") {
+                        section = .chat
+                        Task { await desk.openDevelopment(as: person) }
+                    }.keyboardShortcut(.defaultAction)
                 } else {
                     SecureField("One-time pairing code", text: $code)
                         .textFieldStyle(.roundedBorder)
@@ -174,6 +191,9 @@ private struct DeskView: View {
                         do { try await Task.sleep(for: rest) } catch { return }
                     }
                 }
+            } else if Self.development && !desk.paired {
+                ContentUnavailableView("Choose who is connecting", systemImage: "hammer",
+                                       description: Text("No code needed. Messages go only to Codex and Juniper as tests. Nothing you send here counts as an instruction or an approval."))
             } else if let title = desk.placeholder {
                 ContentUnavailableView {
                     Label(title, systemImage: desk.paired ? "tray" : "lock")
