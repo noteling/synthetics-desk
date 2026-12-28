@@ -6,6 +6,8 @@ struct ChatBrowser: View {
     @State private var window = ChatWindow()
     /// The person whose chat he scrolled away from its end.
     @State private var readingBack: String?
+    /// Counts size changes that are still settling. 0 when there are none.
+    @State private var settling = 0
     let chat: Conversations
     let desk: DeskSession?
     let navigate: (ChatRead) -> Void
@@ -111,6 +113,19 @@ struct ChatBrowser: View {
     private func follow() {
         window.latest()
         readingBack = nil
+    }
+
+    /// Less room or longer lines can push the end out of view, and the scroll anchor doesn't bring it back.
+    /// The old position also returns a moment after a new size, which looks just like him scrolling up.
+    private func keepEnd(_ reader: ScrollViewProxy) {
+        settling += 1
+        let mine = settling
+        Task {
+            try? await Task.sleep(for: .milliseconds(50))
+            guard settling == mine else { return } // a newer size does it
+            reader.scrollTo("messages", anchor: .bottom)
+            settling = 0
+        }
     }
 
     @ViewBuilder private func messages(_ person: ChatEmployee, height: CGFloat) -> some View {
@@ -226,20 +241,16 @@ struct ChatBrowser: View {
             .id("messages")
             .background(GeometryReader { content in
                 let frame = content.frame(in: .named("timeline"))
-                // Scrolls at most once for each new size, and scrolling changes no size, so this can't go round in circles.
+                // Scrolls only after a new size, and scrolling changes no size, so this can't go round in circles.
                 Color.clear.onChange(of: ChatPlace(top: frame.minY, height: frame.height, room: height)) { old, new in
+                    if readingBack != person.id, atLatest, new.resized(from: old) { keepEnd(reader) }
                     if new.atEnd {
                         guard readingBack != nil else { return }
                         readingBack = nil
                         if atLatest { window.latest() }
-                    } else if readingBack != person.id {
-                        if new.leftEnd(from: old) {
-                            readingBack = person.id
-                            window.hold(in: ids)
-                        } else if atLatest, new.resized(from: old) {
-                            // Less room or longer lines pushed the end out of view. The anchor below doesn't bring it back.
-                            Task { if readingBack != person.id { reader.scrollTo("messages", anchor: .bottom) } }
-                        }
+                    } else if readingBack != person.id, settling == 0, new.leftEnd(from: old) {
+                        readingBack = person.id
+                        window.hold(in: ids)
                     }
                 }
             })

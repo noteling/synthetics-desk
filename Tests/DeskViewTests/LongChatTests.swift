@@ -282,7 +282,15 @@ private let tall = String(repeating: "A line of a long answer.\n\n", count: 60) 
     let stage = try await Stage(seed: 1)
     defer { stage.window.contentView = nil }
     try await stage.go(to: stage.room() / 2)
-    let place = try stage.place(), before = try stage.picture()
+    let place = try stage.place()
+    // Less room for the chat, as when a card or a longer draft appears, isn't a reason to move him.
+    for height in [500.0, 700] {
+        stage.window.setContentSize(NSSize(width: 1000, height: height))
+        try await stage.settle()
+        let now = try stage.place()
+        #expect(abs(now - place) < 2, "height \(height)")
+    }
+    let before = try stage.picture()
     #expect(try stage.picture() == before) // two pictures of the same place are equal, so a difference means it moved
     for text in [nil, tall, "Yes."] {
         try await stage.arrive(text)
@@ -290,11 +298,6 @@ private let tall = String(repeating: "A line of a long answer.\n\n", count: 60) 
         #expect(abs(now - place) < 2)
         #expect(try stage.picture() == before)
     }
-    // Less room for the chat, as when a card or a longer draft appears, isn't a reason to move him either.
-    stage.window.setContentSize(NSSize(width: 1000, height: 500))
-    try await stage.settle()
-    let now = try stage.place()
-    #expect(abs(now - place) < 2)
 }
 
 /// At the end, new replies must stay in view, however tall, and so must the end when the window changes.
