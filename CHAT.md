@@ -139,9 +139,12 @@ and offer nothing but the same request again. Keep his text when a request
 closes elsewhere. A card disappears only when the person's questions were read
 ("ok") and it isn't among them.
 
-The timeline leaves card answers out, so the app shows a saved one itself, at the
-time he pressed the button and with the request it answers. Memory only: it goes
-with the connection, or when Desk quits. An answer given elsewhere isn't shown.
+A saved answer is a timeline row with `answered`: `{title, done}`, the request it
+answers. Its text is "Done" for a press without a note; the app shows only the line
+then. Until that row is read the app shows its own copy, matched by request_id so
+an answer never shows twice. The 0.3.0 service sends no such row: the copy
+then stays until Desk quits or the connection ends. An answer given elsewhere, such
+as Telegram, isn't shown.
 
 ## Activity and formatting
 

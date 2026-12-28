@@ -76,9 +76,9 @@ struct ChatBubble: View {
                        header: message.direction.turn(after: previous).header || day != nil || !close || newReply) {
                 if newReply { Pill(text: "New", back: .accentColor, front: .white) }
                 if let answered = message.answered {
-                    Label { Text(verbatim: answered).lineLimit(2) } icon: { Image(systemName: "hand.raised.fill") }
+                    Label { Text(verbatim: answered.line).lineLimit(2) } icon: { Image(systemName: "hand.raised.fill") }
                         .font(DeskStyle.small).foregroundStyle(DeskStyle.quiet)
-                        .help(answered)
+                        .help(answered.line)
                 }
                 content.background { if observeReply { watcher } }
                 if let status {
@@ -101,7 +101,7 @@ struct ChatBubble: View {
 
     private var content: some View {
         VStack(alignment: .leading) {
-            if !message.text.isEmpty { MessageBody(text: message.text) }
+            if !message.words.isEmpty { MessageBody(text: message.words) }
             if let media = message.media, let desk, let target = desk.destination {
                 MediaView(desk: desk, target: target, row: message, media: media,
                           viewportHeight: viewportHeight)

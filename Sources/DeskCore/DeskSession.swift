@@ -172,8 +172,8 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     private var replies = [QuestionPin.ID: CardReply]()
     private var replyDrafts = [QuestionPin.ID: (employee: String, text: String)]()
     private var notices = [String: CardNotice]()
-    /// What he answered on cards, by person. The service leaves these out of the chat, so they are
-    /// kept here, in memory only, until the connection ends.
+    /// What he answered on cards, by person: shown at once, until the service's own row for it is read.
+    /// An older service has none, and then it stays until the connection ends. Memory only.
     private var answers = [String: [ChatMessage]]()
 
     /// The loaded messages, oldest first, with his card answers where they belong in time.
@@ -181,7 +181,8 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         var rows = chat.timeline
         guard let person = chat.employee, let history = chat.history else { return rows }
         for answer in answers[person.id] ?? [] {
-            guard let written = MessageClock.date(answer.time) else { continue }
+            guard !chat.timeline.contains(where: { $0.request_id == answer.request_id }),
+                  let written = MessageClock.date(answer.time) else { continue }
             // A time that can't be read says nothing against the order the service gave.
             let before = rows.lastIndex { row in MessageClock.date(row.time).map { $0 <= written } ?? true }
             // Older than everything loaded: it waits for the page it belongs to.
@@ -1156,7 +1157,7 @@ extension ChatMessage {
         self.init(id: "answer-" + reply.request.uuidString, time: clock.string(from: reply.written),
                   text: reply.text, channel: "Desk", direction: .human, kind: .message, receipt: .accepted,
                   parent: nil, request_id: reply.request,
-                  answered: (reply.done ? "Marked done: " : "Answer to: ") + reply.title)
+                  answered: Answered(title: reply.title, done: reply.done))
     }
 }
 

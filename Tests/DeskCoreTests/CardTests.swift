@@ -12,6 +12,8 @@ import Testing
     var authStatus = 200, timelineStatus = 200
     /// Both people's messages, newest first, as (id, time).
     var messages = [(String, String)]()
+    /// The service's own row for an answer, newest of all. A service from before it sends none.
+    var stored: String?
     var older = false
     lazy var desk = DeskSession { [weak self] in
         guard let self else { throw CancellationError() }
@@ -29,7 +31,7 @@ import Testing
             return reply(200, #"{"path":"\#(path)","rows":[{"id":"cedar","name":"Cedar","route":"configured"},{"id":"fern","name":"Fern","route":"configured"}]}"#)
         }
         if path.hasSuffix("/timeline") {
-            let rows = messages.map { id, time in
+            let rows = [stored].compactMap { $0 } + messages.map { id, time in
                 #"{"id":"\#(id)","time":"\#(time)","text":"Hi","channel":"Desk","direction":"employee","kind":"message","receipt":"unavailable"}"#
             }
             let cursor = older ? "\"next\"" : "null", all = rows.joined(separator: ",")
@@ -189,7 +191,7 @@ private let past = "2020-01-01T00:00:00Z", future = "2100-01-01T00:00:00.123456Z
     #expect(try shown(desk).map(\.id) == ["a"]) // a draft is not an answer
     await desk.sendReply(pin, done: false)
     let answer = try #require(try shown(desk).last)
-    #expect(answer.text == "Friday" && answer.direction == .human && answer.answered == "Answer to: Renew it")
+    #expect(answer.text == "Friday" && answer.direction == .human && answer.answered?.line == "Answer to: Renew it")
     // A later message goes below it, and reading the chat again doesn't take it away.
     cards.messages = [("b", future), ("a", past)]
     await desk.pollChat()
@@ -208,7 +210,42 @@ func doneStaysInTheChatToo(note: String) async throws {
     desk.editReply(note, for: pin)
     await desk.sendReply(pin, done: true)
     let rows = try shown(desk)
-    #expect(rows.map(\.text) == [note] && rows.first?.answered == "Marked done: Renew it")
+    #expect(rows.map(\.text) == [note] && rows.first?.answered?.line == "Marked done: Renew it")
+}
+
+/// As the service writes it (tests/test_enrolled_http.py there).
+private func storedAnswer(_ request: String, text: String, done: Bool) -> String {
+    #"{"id":"s","time":"\#(future)","text":"\#(text)","channel":"Desk","direction":"human","kind":"message","receipt":"accepted","parent":null,"request_id":"\#(request)","answered":{"title":"Renew it","done":\#(done)}}"#
+}
+
+@MainActor @Test(arguments: [false, true])
+func theServicesRowTakesOverFromTheAppsCopy(done: Bool) async throws {
+    let cards = Cards(), desk = cards.desk
+    cards.messages = [("a", past)]
+    let pin = try await cards.card()
+    if !done { desk.editReply("Friday", for: pin) }
+    await desk.sendReply(pin, done: done)
+    let copy = try #require(try shown(desk).last)
+    let request = try #require(cards.saves.first?["request_id"] as? String)
+    cards.stored = storedAnswer(request.lowercased(), text: done ? "Done" : "Friday", done: done)
+    await desk.pollChat()
+    let rows = try shown(desk)
+    #expect(rows.map(\.id) == ["a", "s"]) // once, not twice
+    #expect(rows.last?.answered == copy.answered && rows.last?.words == copy.words)
+    #expect(copy.words == (done ? "" : "Friday"))
+    // Another answer's row says nothing about this one.
+    cards.stored = storedAnswer(UUID().uuidString, text: "Monday", done: false)
+    await desk.pollChat()
+    #expect(try shown(desk).map(\.id) == ["a", copy.id, "s"])
+}
+
+@MainActor @Test func aNewDeskShowsAnswersFromBeforeItOpened() async throws {
+    let cards = Cards(), desk = cards.desk
+    cards.messages = [("a", past)]
+    cards.stored = storedAnswer(UUID().uuidString, text: "Friday", done: false)
+    _ = try await cards.card()
+    let answer = try #require(try shown(desk).last)
+    #expect(answer.id == "s" && answer.words == "Friday" && answer.answered?.line == "Answer to: Renew it")
 }
 
 @MainActor @Test func onlyASavedAnswerIsShownAndOnlyOnce() async throws {
