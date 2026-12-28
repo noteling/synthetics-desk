@@ -10,6 +10,7 @@ struct ChatBrowser: View {
 
 
     private var navigationLocked: Bool { desk?.busy == true || desk?.editor != nil }
+    private var selectionLocked: Bool { desk?.canNavigate == false }
 
     var body: some View {
         GeometryReader { geometry in
@@ -19,14 +20,15 @@ struct ChatBrowser: View {
 
     private func browser(maximum: CGFloat) -> some View {
         HStack(spacing: 0) {
-            // Expire even if both network tasks are suspended.
+            // Age even if both network tasks are suspended.
             TimelineView(.periodic(from: .now, by: 1)) { _ in
                 EmployeeSidebar(people: chat.employees.rows, sample: desk == nil, selected: chat.employee?.id,
                                 more: chat.employees.older != nil,
-                                inbox: phase == .active ? desk?.sidebarInbox() : nil,
+                                light: { desk?.light(for: $0) ?? SidebarLights(nil).light(for: $0, at: .now) },
+                                statusAge: desk?.statusAge(),
                                 unread: desk?.unread ?? [], pins: { desk?.pins(for: $0).count ?? 0 }, navigate: navigate)
             }
-            .disabled(navigationLocked)
+            .disabled(selectionLocked)
             Divider()
             VStack(spacing: 0) {
                 if let person = chat.employee {
@@ -97,7 +99,16 @@ struct ChatBrowser: View {
                 if chat.history?.older != nil {
                     Button("Show older") { navigate(.moreHistory) }
                 }
-                if chat.timeline.isEmpty && local.isEmpty {
+                if desk?.loadingHistory == true {
+                    if desk?.chatError == nil {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("Loading messages with \(person.name)…").foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Text("Couldn’t load messages with \(person.name). Trying again…").foregroundStyle(.secondary)
+                    }
+                } else if chat.timeline.isEmpty && local.isEmpty {
                     Text(desk == nil ? "No messages in this sample" : "No messages yet · Write below to start the conversation.")
                         .foregroundStyle(.secondary)
                 }

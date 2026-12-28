@@ -160,9 +160,18 @@ private struct DeskView: View {
                     guard phase == .active else { return }
                     while !Task.isCancelled {
                         do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                        await Task { await desk.pollChat() }.value
+                    }
+                }.task(id: phase) {
+                    guard phase == .active else { return }
+                    while !Task.isCancelled {
                         // Stop scheduling on blur, but let an in-flight request
                         // finish: URL cancellation would look like a read failure.
-                        await Task { await desk.pollChat() }.value
+                        let started = ContinuousClock.now
+                        await Task { await desk.pollPeople() }.value
+                        // Rest at least as long as the read took: a slow Mac needs fewer reads, not more.
+                        let rest = max(.seconds(2), ContinuousClock.now - started)
+                        do { try await Task.sleep(for: rest) } catch { return }
                     }
                 }
             } else if let title = desk.placeholder {
@@ -189,9 +198,6 @@ private struct DeskView: View {
                 .padding(20)
                 .disabled(desk.busy)
                 .interactiveDismissDisabled()
-        }
-        .onChange(of: phase == .active && section == .chat, initial: true) { _, active in
-            desk.setSidebarActive(active)
         }
         .onChange(of: section) { _, selected in
             if selected == .admin, desk.paired, desk.inbox == nil {
@@ -498,6 +504,7 @@ struct LiveAnswer: View {
                     TextField("Your answer", text: $draft, axis: .vertical)
                         .lineLimit(1...5)
                     Button("Send answer") { submit(draft) }
+                        .keyboardShortcut(.return, modifiers: .command)
                         .disabled((try? editor.question.submission(answer: draft)) == nil)
                 }
                 Button("Cancel") { desk.close() }

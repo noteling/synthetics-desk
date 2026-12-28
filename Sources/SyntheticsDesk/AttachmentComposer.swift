@@ -49,7 +49,7 @@ struct AttachmentComposer: View {
                 ), maximum: maximum, pasteAttachment: paste, send: send)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
-                .help("Return sends · Shift-Return adds a line · ⌘B bold · ⌘I italic")
+                .help("Return sends · In a list, Return adds an item and ⌘Return sends · Shift-Return adds a line · ⌘B bold · ⌘I italic")
                 Button("Send", action: send)
                     .buttonStyle(.borderedProminent)
                     .disabled(loading || !desk.canCompose || !ChatSubmission.allowed(desk.draft(at: target), file: file))

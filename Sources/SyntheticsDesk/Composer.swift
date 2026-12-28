@@ -44,6 +44,11 @@ final class DraftView: NSTextView {
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        // AppKit offers Command combinations here first, and may never call keyDown for them.
+        if window?.firstResponder === self, modifiers == .command, Self.isReturn(event), !hasMarkedText() {
+            enter(event)
+            return true
+        }
         if window?.firstResponder === self, !hasMarkedText(), modifiers == .command,
            let key = event.charactersIgnoringModifiers, key == "b" || key == "i" {
             apply(Markdown.wrap(string, selection: selectedRange(), marker: key == "b" ? "**" : "*"))
@@ -53,9 +58,16 @@ final class DraftView: NSTextView {
     }
 
     override func keyDown(with event: NSEvent) {
-        guard event.keyCode == 36 || event.keyCode == 76 else { return super.keyDown(with: event) }
+        guard Self.isReturn(event) else { return super.keyDown(with: event) }
+        enter(event)
+    }
+
+    private static func isReturn(_ event: NSEvent) -> Bool { event.keyCode == 36 || event.keyCode == 76 }
+
+    private func enter(_ event: NSEvent) {
         let action = Markdown.enter(string, selection: selectedRange(),
-                                    shift: event.modifierFlags.contains(.shift), marked: hasMarkedText())
+                                    shift: event.modifierFlags.contains(.shift),
+                                    command: event.modifierFlags.contains(.command), marked: hasMarkedText())
         if action == .inputMethod { return super.keyDown(with: event) }
         apply(action)
     }

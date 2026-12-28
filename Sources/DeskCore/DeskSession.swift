@@ -125,7 +125,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         switch response.statusCode {
         case 200: return body
         case 401: expireAfterSideRequest()
-        case 404 where destination == target: await chatRead(.poll)
+        case 404 where destination == target: await pollChat()
         default: break
         }
         return nil
@@ -183,11 +183,13 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
 
     public var unreachable: Bool { paired && chat == nil && chatError == .unavailable }
 
-    /// Foreground poll. Opens chat once the desk answers, for example after a login
-    /// where Desk starts before the service.
+    /// Foreground poll of the open conversation. Opens chat once the desk answers, for
+    /// example after a login where Desk starts before the service.
     public func pollChat() async {
         guard readID == nil else { return }
-        await chatRead(unreachable ? .start : .poll)
+        if unreachable { await chatRead(.start); return }
+        guard !busy, editor == nil, paired else { return }
+        await refreshHistory()
     }
 
     public func openChat(_ code: String, port: String) async {
@@ -245,26 +247,17 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         await loadInbox()
     }
 
-    // Date both sources from request start, not completion. A suspended
-    // read must not revive status after blur or a visit to Admin.
+    // Date both sources from request start, not completion: a suspended read
+    // must not make an old status look new.
     var sidebarTime: () -> ContinuousClock.Instant = { .now }
-    private var sidebarEpoch: UUID?
-    private var rosterRead: ContinuousClock.Instant?
-    private var inboxRead: ContinuousClock.Instant?
+    private var statuses = StatusBoard()
 
-    public func setSidebarActive(_ active: Bool) {
-        sidebarEpoch = active ? UUID() : nil
-        rosterRead = nil
-        inboxRead = nil
+    /// The last known status, marked once it's old. Unavailable only for a person Desk can't read.
+    public func light(for person: ChatEmployee, at now: ContinuousClock.Instant = .now) -> EmployeeLight {
+        statuses.light(for: person, at: now)
     }
 
-    public func sidebarInbox(at now: ContinuousClock.Instant = .now) -> Inbox? {
-        // Allow normal scheduling jitter on 2s roster / 8s inbox polls.
-        guard sidebarEpoch != nil, chatError == nil, !pinsUnavailable,
-              let rosterRead, now < rosterRead + .seconds(6),
-              let inboxRead, now < inboxRead + .seconds(16) else { return nil }
-        return inbox
-    }
+    public func statusAge(at now: ContinuousClock.Instant = .now) -> String? { statuses.age(at: now) }
 
     private var pinReadID: UUID?
     public private(set) var pinsUnavailable = false
@@ -280,7 +273,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     }
 
     private func loadInbox(poll: UUID? = nil) async {
-        let epoch = sidebarEpoch, started = sidebarTime()
+        let started = sidebarTime()
         var request = URLRequest(url: URL(string: origin + "/api/v1/inbox")!)
         request.setValue(cookie, forHTTPHeaderField: "Cookie")
         do {
@@ -294,11 +287,14 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             }
             // Preserve the last snapshot on a transient outage, not denied
             // reads or an invalid replacement.
-            if (400..<500).contains(response.statusCode) { inbox = nil }
+            if (400..<500).contains(response.statusCode) {
+                inbox = nil
+                statuses.forgetInbox()
+            }
             guard response.statusCode == 200 else { throw URLError(.badServerResponse) }
             inbox = nil
             inbox = try JSONDecoder().decode(Inbox.self, from: data).validated()
-            inboxRead = epoch == sidebarEpoch ? started : nil
+            statuses.update(inbox: inbox, at: started)
             pinsUnavailable = false
             // Only an unchanged, uniquely writable row keeps the browser handoff.
             if poll == nil || approvalItem.map({ inbox?.containsUniqueTarget($0) != true }) == true {
@@ -455,63 +451,160 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     // Navigation can displace a poll, never vice versa. Exclusive operations
     // invalidate reads before suspension, including inbox and answer requests.
     public func chatRead(_ action: ChatRead) async {
-        guard !busy, editor == nil else { return }
+        guard canNavigate else { return }
+        if busy, case .employee = action {} else if busy { return }
         await readChat(action)
     }
 
+    /// A message on its way keeps its own recipient, so choosing someone else needn't wait for it.
+    public var canNavigate: Bool { editor == nil && (!busy || batchTarget != nil) }
+
+    /// True while the selected person's messages have not arrived yet.
+    public var loadingHistory: Bool { chat?.employee != nil && chat?.history == nil }
+
     private func readChat(_ action: ChatRead) async {
-        guard paired, action == .start || chat != nil else { return }
-        if action == .poll && readID != nil { return }
+        guard paired else { return }
+        if action == .start {
+            await start()
+            return
+        }
+        guard let chat else { return }
+        switch action {
+        case .start: return
+        case .employee(let id):
+            // Another click on the person already loading must not start over.
+            if id == chat.employee?.id && readID != nil { return }
+            stopTyping(leavingFor: id)
+            do { try self.chat?.show(id) } catch { readFailed(error); return }
+            chatError = nil // It was about the person just left.
+            await readHistory { try await $0.refreshedHistory(using: $1) }
+        case .moreHistory:
+            await readHistory { try await $0.olderHistory(using: $1) }
+        case .moreEmployees:
+            await readPeople { try await $0.morePeople(using: $1) }
+        case .poll:
+            guard readID == nil else { return }
+            await refreshHistory()
+            if chatError == nil { await pollPeople() }
+        }
+    }
+
+    private func refreshHistory() async {
+        await readHistory { try await $0.refreshedHistory(using: $1) }
+    }
+
+    private func start() async {
+        let id = UUID(), started = sidebarTime()
+        readID = id
+        peopleReadID = nil
+        do {
+            let people = try await Conversations.people(using: reader { self.readID == id })
+            guard readID == id else { return }
+            chat = Conversations(people: people, replacing: chat)
+            loaded(people, at: started)
+        } catch {
+            guard readID == id else { return }
+            readID = nil
+            readFailed(error)
+            return
+        }
+        // The people are on screen now. Only their messages are still loading.
+        await readHistory { try await $0.refreshedHistory(fresh: true, using: $1) }
+    }
+
+    private func reader(_ current: @escaping @MainActor () -> Bool) -> Conversations.Read {
+        { path in
+            guard current() else { throw CancellationError() }
+            var request = URLRequest(url: URL(string: self.origin + path)!)
+            request.setValue(self.cookie, forHTTPHeaderField: "Cookie")
+            let (data, response) = try await self.send(request)
+            guard current() else { throw CancellationError() }
+            guard response.url == request.url else { throw ChatError.invalid }
+            guard response.statusCode == 200 else { throw ChatError(status: response.statusCode) }
+            return data
+        }
+    }
+
+    // One read at a time owns the open conversation. Selecting someone else
+    // takes it over, so a late reply can never land under another name.
+    private func readHistory(_ load: @MainActor (Conversations, Conversations.Read) async throws
+                             -> Conversations.History?) async {
+        guard let chat else { return }
         let id = UUID()
-        let epoch = sidebarEpoch, started = sidebarTime()
         readID = id
         defer { if readID == id { readID = nil } }
         do {
-            let updated = try await Conversations.load(action, from: chat) { path in
-                guard self.readID == id else { throw CancellationError() }
-                var request = URLRequest(url: URL(string: self.origin + path)!)
-                request.setValue(self.cookie, forHTTPHeaderField: "Cookie")
-                let (data, response) = try await self.send(request)
-                guard self.readID == id else { throw CancellationError() }
-                guard response.url == request.url else { throw ChatError.invalid }
-                guard response.statusCode == 200 else { throw ChatError(status: response.statusCode) }
-                return data
-            }
+            let page = try await load(chat, reader { self.readID == id })
             guard readID == id else { return }
-            if updated.employee?.id != destination?.employee { stopTyping() }
+            if let page { self.chat?.replace(history: page) }
+            guard let updated = self.chat, let employee = updated.employee else { return }
             // A stale poll is not an echo. Keep accepted previews until
-            // their human rows arrive or we leave this conversation.
+            // their human rows arrive.
             let echoed = Set(updated.timeline.filter { $0.direction == .human }.map(\.id))
-            accepted.removeAll { row in
-                row.employee != updated.employee?.id || row.acceptedID.map(echoed.contains) == true
-            }
-            chat = updated
-            dots.refresh(updated.employees.rows)
-            if let outgoing, let employee = updated.employee,
-               updated.timeline.contains(where: { outgoing.matches($0, employee: employee.id) }) {
+            accepted.removeAll { $0.acceptedID.map(echoed.contains) == true }
+            if let outgoing, updated.timeline.contains(where: { outgoing.matches($0, employee: employee.id) }) {
                 holdNext(after: outgoing, thread: outgoing.thread)
-            }
-            if action == .start || action == .poll {
-                rosterRead = epoch == sidebarEpoch ? started : nil
             }
             chatError = nil
         } catch {
             guard readID == id else { return }
-            rosterRead = nil
-            let failure = error as? ChatError ?? .unavailable
-            if failure == .expired {
-                clear()
-                message = failure.description
-            } else {
-                stopTyping()
-                if action != .poll || failure != .unavailable {
-                    chat = nil
-                    accepted.removeAll()
-                    dots = ReplyDots()
-                }
-                chatError = failure
+            readFailed(error)
+        }
+    }
+
+    private var peopleReadID: UUID?
+
+    /// Foreground poll for the people list. It never holds up the open conversation.
+    public func pollPeople() async {
+        guard paired, chat != nil, peopleReadID == nil else { return }
+        await readPeople { try await $0.refreshedPeople(using: $1) }
+    }
+
+    private func readPeople(_ load: @MainActor (Conversations, Conversations.Read) async throws
+                            -> Conversations.People) async {
+        guard let chat else { return }
+        let id = UUID(), started = sidebarTime()
+        peopleReadID = id
+        defer { if peopleReadID == id { peopleReadID = nil } }
+        do {
+            let page = try await load(chat, reader { self.peopleReadID == id })
+            guard peopleReadID == id else { return }
+            try self.chat?.replace(people: page)
+            loaded(page, at: started)
+        } catch {
+            guard peopleReadID == id else { return }
+            switch error as? ChatError ?? .unavailable {
+            case .unavailable: break // Late, not gone: the last status stays and ages.
+            case .expired: expireAfterSideRequest()
+            // Let a send finish first. The next poll reports it again.
+            case _ where busy || editor != nil: break
+            default: readFailed(error)
             }
         }
+    }
+
+    private func loaded(_ people: Conversations.People, at started: ContinuousClock.Instant) {
+        dots.refresh(people.rows)
+        statuses.update(people: people.rows, at: started)
+    }
+
+    private func readFailed(_ error: any Error) {
+        let failure = error as? ChatError ?? .unavailable
+        if failure == .expired {
+            clear()
+            message = failure.description
+            return
+        }
+        stopTyping()
+        if failure != .unavailable {
+            readID = nil
+            peopleReadID = nil
+            chat = nil
+            accepted.removeAll()
+            dots = ReplyDots()
+            statuses.forgetPeople()
+        }
+        chatError = failure
     }
 
     /// Forgets the session here first, then asks the server to end it. The second part is
@@ -558,8 +651,8 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         editor = nil
         result = nil
         cookie = nil
-        rosterRead = nil
-        inboxRead = nil
+        peopleReadID = nil
+        statuses = StatusBoard()
         inbox = nil
         message = nil
         readID = nil
@@ -747,6 +840,13 @@ extension DeskSession {
         await drain(outgoing)
     }
 
+    // Only the conversation: waiting for everyone's status here kept the
+    // people list locked. A person chosen meanwhile is already loading.
+    private func refreshAfterSend() async {
+        guard paired, readID == nil else { return }
+        await refreshHistory()
+    }
+
     // Only one batch owns the wire. Queued followers inherit
     // the accepted thread, never another null thread or a later selection.
     private func drain(_ first: ChatSubmission) async {
@@ -759,12 +859,12 @@ extension DeskSession {
         while true {
             await transmit(next, retry: next.state == .unconfirmed)
             guard case .accepted(let thread, let id) = outgoing?.state else {
-                if paired { await readChat(.poll) }
+                await refreshAfterSend()
                 return
             }
             accepted.append(LocalBubble(next, acceptedID: id))
             outgoing = nil
-            if queued.isEmpty { await readChat(.poll) }
+            if queued.isEmpty { await refreshAfterSend() }
             guard paired, !queued.isEmpty else { return }
             next = dequeue(thread: thread)
         }
@@ -772,6 +872,10 @@ extension DeskSession {
 }
 
 extension DeskSession {
+    private func stopTyping(leavingFor id: String) {
+        if id != destination?.employee { stopTyping() }
+    }
+
     private func stopTyping() {
         idle?.cancel()
         if pulse.stop(), let target = destination { enqueueTyping(false, target) }
@@ -861,7 +965,7 @@ extension DeskSession {
 
         // Poll can fail or stop before this page. Drop even an older preview now.
         chat?.markRemoved(row)
-        await readChat(.poll)
+        await refreshHistory()
         return true
     }
 

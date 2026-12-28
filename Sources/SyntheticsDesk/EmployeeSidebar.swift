@@ -8,7 +8,8 @@ struct EmployeeSidebar: View {
     @State private var sampleOrder = Data()
     let selected: String?
     let more: Bool
-    let inbox: Inbox?
+    let light: (ChatEmployee) -> EmployeeLight
+    let statusAge: String?
     let unread: Set<String>
     let pins: (String) -> Int
     let navigate: (ChatRead) -> Void
@@ -24,7 +25,6 @@ struct EmployeeSidebar: View {
     }
 
     var body: some View {
-        let lights = SidebarLights(inbox)
         let preference = sample ? $sampleOrder : $saved
         let order = DMOrder(people, saved: preference.wrappedValue)
         let directory = EmployeeDirectory(order.people, query: query, more: more, unread: unread)
@@ -44,8 +44,8 @@ struct EmployeeSidebar: View {
                 Section {
                     ForEach(directory.rows) { row in
                         HStack {
-                            let light = lights.light(for: row.person, at: .now)
-                            StatusLight(state: light.state)
+                            let light = light(row.person)
+                            StatusLight(state: light.state).opacity(light.old ? 0.45 : 1)
                                 .accessibilityLabel(light.label)
                                 .help(light.label)
                             VStack(alignment: .leading) {
@@ -64,6 +64,9 @@ struct EmployeeSidebar: View {
                     }
                     .onMove { offsets, destination in
                         preference.wrappedValue = order.moving(offsets, to: destination)
+                    }
+                    if let statusAge {
+                        Text(statusAge).font(.caption).foregroundStyle(.secondary)
                     }
                     if directory.rows.isEmpty {
                         Text(more ? "No matches loaded" : "No matches · Try a shorter name.")
@@ -89,6 +92,7 @@ struct EmployeeSidebar: View {
                                         Text(state.rawValue)
                                     }
                                 }
+                                Text("Faded  Not updated for a minute or more").font(.caption)
                                 Text("?  Status unavailable").font(.caption)
                             }.font(.body).foregroundStyle(.primary).padding(16)
                         }
@@ -112,6 +116,7 @@ private struct StatusLight: View {
         case .impaired: ("exclamationmark.triangle.fill", .orange)
         case .busy: ("clock.fill", .yellow)
         case .free: ("checkmark.circle.fill", .green)
+        case .checking: ("ellipsis", .secondary)
         case .unavailable: ("questionmark", .secondary)
         }
     }
