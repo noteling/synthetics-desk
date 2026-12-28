@@ -7,15 +7,20 @@ struct ChatBrowser: View {
     let desk: DeskSession?
     let navigate: (ChatRead) -> Void
     let admin: () -> Void
+    /// Chat or Admin, and the menu: they share the line with the person's name.
+    var controls = AnyView(EmptyView())
 
-
-    private var navigationLocked: Bool { desk?.busy == true || desk?.editor != nil }
-    private var selectionLocked: Bool { desk?.canNavigate == false }
+    private var navigationLocked: Bool { desk?.canNavigate == false }
 
     var body: some View {
         GeometryReader { geometry in
             browser(maximum: geometry.size.height * 0.5)
         }
+        .background(DeskStyle.page)
+    }
+
+    private func light(_ person: ChatEmployee) -> EmployeeLight {
+        desk?.light(for: person) ?? SidebarLights(nil).light(for: person, at: .now)
     }
 
     private func browser(maximum: CGFloat) -> some View {
@@ -23,58 +28,73 @@ struct ChatBrowser: View {
             // Age even if both network tasks are suspended.
             TimelineView(.periodic(from: .now, by: 1)) { _ in
                 EmployeeSidebar(people: chat.employees.rows, sample: desk == nil, selected: chat.employee?.id,
-                                more: chat.employees.older != nil,
-                                light: { desk?.light(for: $0) ?? SidebarLights(nil).light(for: $0, at: .now) },
+                                more: chat.employees.older != nil, light: light,
                                 statusAge: desk?.statusAge(),
-                                unread: desk?.unread ?? [], pins: { desk?.pins(for: $0).count ?? 0 }, navigate: navigate)
+                                unread: desk?.unread ?? [], pins: { desk?.pins(for: $0).count ?? 0 },
+                                unsent: Set(desk?.unsent.map(\.employee) ?? []), navigate: navigate)
             }
-            .disabled(selectionLocked)
+            .disabled(navigationLocked)
             Divider()
             VStack(spacing: 0) {
+                header
+                Divider()
                 if let person = chat.employee {
-                    header(person).disabled(navigationLocked)
-                    Divider()
                     if let desk {
-                        QuestionShelf(desk: desk, employee: person.id)
+                        QuestionShelf(desk: desk, person: person, maximum: maximum)
+                            .id(person.id)
                     }
                     transcript(person).disabled(navigationLocked)
                     if desk?.chatError == nil, let activity = person.typing(at: .now) {
-                        Text(activity).font(.callout).foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal).padding(.bottom, 6)
+                        HStack(spacing: 8) {
+                            Avatar(person, size: 20)
+                            Text(activity).font(DeskStyle.small).foregroundStyle(DeskStyle.quiet)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16).padding(.bottom, 8)
                     }
+                    box(person, maximum: maximum)
                 } else {
-                    ContentUnavailableView("No employees enabled", systemImage: "person.2")
-                }
-                Divider()
-                if let desk {
-                    if let sent = desk.outgoing, sent.state != .pending || sent.employee != chat.employee?.id {
-                        SubmissionView(desk: desk, sent: sent)
-                    }
-                    if desk.editor == nil, let target = desk.destination {
-                        AttachmentComposer(desk: desk, target: target, maximum: maximum)
-                            .id(target)
-                    }
-                } else {
-                    HStack {
-                        TextField("Read-only sample", text: .constant(""), axis: .vertical)
-                            .textFieldStyle(.roundedBorder)
-                        Button("Send") {}.buttonStyle(.borderedProminent)
-                    }.disabled(true).padding()
+                    ContentUnavailableView("Nobody to chat with yet", systemImage: "person.2",
+                                           description: Text("People appear here once chat is turned on for them."))
                 }
             }
         }
     }
 
-    private func header(_ person: ChatEmployee) -> some View {
-        HStack {
-            VStack(alignment: .leading) {
-                Text(person.name).font(.title3.weight(.semibold))
-                Text(person.route == .configured ? "Route configured" : "Route unavailable")
-                    .font(.caption).foregroundStyle(.secondary)
+    private var header: some View {
+        HStack(spacing: 12) {
+            if let person = chat.employee {
+                Avatar(person, size: 30)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(person.name).font(DeskStyle.title).lineLimit(1)
+                    if desk != nil {
+                        TimelineView(.periodic(from: .now, by: 1)) { _ in
+                            Text(light(person).words).font(DeskStyle.small)
+                                .foregroundStyle(DeskStyle.quiet).lineLimit(1)
+                        }
+                    }
+                }
             }
-            Spacer()
-        }.padding(.horizontal, 16).padding(.vertical, 8)
+            Spacer(minLength: 8)
+            controls
+        }
+        .padding(.horizontal, 16).frame(height: 50)
+    }
+
+    @ViewBuilder private func box(_ person: ChatEmployee, maximum: CGFloat) -> some View {
+        if let desk {
+            if desk.editor == nil, let target = desk.destination {
+                AttachmentComposer(desk: desk, target: target, name: person.name, maximum: maximum)
+                    .id(target)
+            }
+        } else {
+            Text("This is a sample, so you can’t write here.")
+                .font(DeskStyle.text).foregroundStyle(DeskStyle.quiet)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+                .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(DeskStyle.line) }
+                .padding(.horizontal, 16).padding(.bottom, 14)
+        }
     }
 
     private func transcript(_ person: ChatEmployee) -> some View {
@@ -83,41 +103,58 @@ struct ChatBrowser: View {
         }
     }
 
-    private func messages(_ person: ChatEmployee, height: CGFloat) -> some View {
+    @ViewBuilder private func messages(_ person: ChatEmployee, height: CGFloat) -> some View {
         let local = desk?.localBubbles(for: person.id) ?? []
-        return ScrollViewReader { reader in
-            timeline(person, height: height, local: local)
-                .onChange(of: local.last?.id) { _, latest in
-                    if let latest { reader.scrollTo(latest, anchor: .bottom) }
+        if desk?.loadingHistory != true, chat.timeline.isEmpty, local.isEmpty {
+            VStack(spacing: 12) {
+                Avatar(person, size: 56)
+                Text(desk == nil ? "No messages in this sample" : "Say hello to \(person.name)")
+                    .font(.system(size: 18, weight: .semibold))
+                if desk != nil {
+                    Text("You haven’t written to each other yet. Ask a question or hand over a task below.")
+                        .font(DeskStyle.text).foregroundStyle(DeskStyle.quiet)
+                        .multilineTextAlignment(.center).frame(maxWidth: 380)
                 }
+            }
+            .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ScrollViewReader { reader in
+                timeline(person, height: height, local: local)
+                    .onChange(of: local.last?.id) { _, latest in
+                        if let latest { reader.scrollTo(latest, anchor: .bottom) }
+                    }
+            }
         }
     }
 
     private func timeline(_ person: ChatEmployee, height: CGFloat, local: [LocalBubble]) -> some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 8) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 if chat.history?.older != nil {
-                    Button("Show older") { navigate(.moreHistory) }
+                    Button("Show older messages") { navigate(.moreHistory) }
+                        .buttonStyle(.link).font(DeskStyle.small).frame(maxWidth: .infinity)
                 }
                 if desk?.loadingHistory == true {
                     if desk?.chatError == nil {
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.small)
-                            Text("Loading messages with \(person.name)…").foregroundStyle(.secondary)
+                            Text("Loading messages with \(person.name)…").foregroundStyle(DeskStyle.quiet)
                         }
                     } else {
-                        Text("Couldn’t load messages with \(person.name). Trying again…").foregroundStyle(.secondary)
+                        Text("Couldn’t load messages with \(person.name). Trying again…")
+                            .foregroundStyle(DeskStyle.quiet)
                     }
-                } else if chat.timeline.isEmpty && local.isEmpty {
-                    Text(desk == nil ? "No messages in this sample" : "No messages yet · Write below to start the conversation.")
-                        .foregroundStyle(.secondary)
                 }
                 let rows = chat.timeline
+                let latest = local.isEmpty ? rows.last(where: { $0.direction == .human })?.id : nil
                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, message in
-                    ChatBubble(desk: desk, message: message, previous: index == 0 ? nil : rows[index - 1].direction,
+                    let before = index == 0 ? nil : rows[index - 1]
+                    ChatBubble(desk: desk, message: message, previous: before?.direction,
                                next: index + 1 < rows.count ? rows[index + 1].direction : nil,
                                name: person.name, newReply: chat.replyBadges.contains(message.id),
-                               day: MessageClock().day(message.time, after: index == 0 ? nil : rows[index - 1].time),
+                               day: MessageClock().day(message.time, after: before?.time),
+                               close: MessageClock().continues(message.time, after: before?.time),
+                               latest: message.id == latest, person: person,
                                admin: admin,
                                viewportHeight: height, active: phase == .active,
                                observeReply: desk?.chatError == nil && (message.requiresDisplay ||
@@ -131,16 +168,20 @@ struct ChatBrowser: View {
                                })
                 }
                 ForEach(local) { row in
-                    VStack(alignment: .trailing, spacing: 4) {
-                        VStack(alignment: .leading) {
-                            if !row.text.isEmpty { MessageBody(text: row.text) }
-                            if let file = row.filename { Label(file, systemImage: "paperclip").lineLimit(1) }
+                    MessageRow(avatar: .you, name: "You", time: MessageClock().time(row.written)) {
+                        if !row.text.isEmpty { MessageBody(text: row.text) }
+                        if let file = row.filename {
+                            Label(file, systemImage: "paperclip").font(DeskStyle.text).lineLimit(1)
                         }
-                        .messageSurface(outgoing: true)
-                        Text(row.status).font(.caption).foregroundStyle(.secondary)
+                        if let desk, row.status == .stopped, let sent = desk.stopped(for: person.id) {
+                            FailedSend(desk: desk, sent: sent)
+                        } else if let label = row.label {
+                            HStack(spacing: 4) {
+                                if row.status == .waiting { Image(systemName: "clock") }
+                                Text(label)
+                            }.font(DeskStyle.small).foregroundStyle(DeskStyle.quiet)
+                        }
                     }
-                    .padding(.leading, 36)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }.padding(16)
         }
@@ -150,98 +191,149 @@ struct ChatBrowser: View {
     }
 }
 
-struct SubmissionView: View {
+/// Why a message didn't go, and what he can do about it, on the message itself.
+struct FailedSend: View {
     let desk: DeskSession
     let sent: ChatSubmission
 
-    private var status: String {
-        switch sent.state {
-        case .held: "Queue paused · not sent"
-        case .pending: "Sending…"
-        case .notSent: "Not sent. Copy your text before dismissing."
-        case .rejected(507): "Storage full · attachment not sent"
-        case .rejected: sent.uploadRefusal ?? "Request rejected. Copy your text before dismissing."
-        case .accepted: "Stored · waiting for history"
-        case .unconfirmed: "Send unconfirmed · dismissing loses retry, not the message"
+    var body: some View {
+        if let problem = sent.problem {
+            // Side by side when there's room. The choices never get cut off.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) { reason(problem).fixedSize(); choices }
+                VStack(alignment: .leading, spacing: 4) { reason(problem); choices }
+            }
         }
     }
 
-    var body: some View {
-        HStack {
-            VStack(alignment: .leading) {
-                Text("To \(desk.recipient(of: sent)) · \(status)").font(.caption)
-                if let file = sent.file { Label(file.name, systemImage: "paperclip").lineLimit(1) }
-                Text(sent.text).textSelection(.enabled).lineLimit(3)
+    private func reason(_ problem: String) -> some View {
+        let calm = sent.state == .held
+        return HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Image(systemName: calm ? "clock" : "exclamationmark.circle.fill")
+            Text(problem)
+        }
+        .font(.system(size: 13, weight: calm ? .regular : .medium))
+        .foregroundStyle(calm ? DeskStyle.quiet : DeskStyle.bad)
+    }
+
+    private var choices: some View {
+        HStack(spacing: 12) {
+            if sent.canRetry {
+                Button(sent.state == .held ? "Send" : "Try again") { Task { await desk.retrySubmission(sent.id) } }
             }
-            Spacer()
-            if desk.queuedCount > 0 {
-                Text("\(desk.queuedCount) queued").font(.caption)
+            if desk.canEdit(sent) {
+                Button("Edit") { desk.editChat(sent.id) }
             }
-            if sent.state == .held {
-                Button("Send queued") { Task { await desk.retrySubmission(sent.id) } }
-            }
-            if sent.state == .unconfirmed || (sent.state == .notSent && sent.file != nil) {
-                Button("Retry identical message") { Task { await desk.retrySubmission(sent.id) } }
-            }
-            if sent.state != .pending && !desk.busy {
-                Button("Dismiss") { desk.dismissChat(sent.id) }
-            }
-        }.padding()
+            Button(sent.state == .unconfirmed ? "Hide" : "Delete") { desk.dismissChat(sent.id) }
+                .help(sent.state == .unconfirmed
+                      ? "Removes it from this screen only. If it arrived, it stays with \(desk.recipient(of: sent))." : "")
+        }
+        .buttonStyle(.link).font(.system(size: 13, weight: .medium)).fixedSize()
     }
 }
 
-private struct QuestionShelf: View {
+/// Messages that weren't sent, while the chat itself can't be shown.
+struct UnsentList: View {
     let desk: DeskSession
-    let employee: String
 
     var body: some View {
-        let pins = desk.pins(for: employee)
-        if desk.pinsUnavailable {
-            Text("Inbox unavailable · Questions may be out of date").font(.caption)
-        } else if let warning = desk.inbox?.shelfWarning(for: employee) {
-            Label(warning, systemImage: "exclamationmark.triangle").font(.caption)
-        }
-        if !pins.isEmpty {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    Label {
-                        Text("Needs you").font(.headline)
-                    } icon: {
-                        Image(systemName: "pin.fill").foregroundStyle(Color.accentColor)
-                    }
-                    if desk.editor != nil {
-                        Text("Reviewing question…")
-                    } else {
-                        ForEach(pins) { pin in
-                            HStack {
-                                if let item = pin.item {
-                                    VStack(alignment: .leading) {
-                                        QuestionText(item: item)
-                                        if let project = item.ref.project {
-                                            Text(project).font(.caption)
-                                        }
-                                    }
-                                    Spacer()
-                                    if item.canAnswer {
-                                        Button("Review question") { Task { await desk.openPin(item) } }
-                                            .buttonStyle(.borderedProminent)
-                                            .disabled(desk.busy || desk.recovery != nil)
-                                    }
-                                } else {
-                                    Text("Question unavailable · Status unknown")
-                                }
-                            }
-                        }
-                        if pins.contains(where: { $0.item?.canAnswer == true }) {
-                            Text("To answer, choose Review question rather than sending a chat message.").font(.caption)
-                        }
-                    }
-                }.frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16).padding(.vertical, 8)
+        ForEach(desk.unsent) { sent in
+            VStack(alignment: .leading, spacing: 4) {
+                Text("To \(desk.recipient(of: sent))").font(DeskStyle.name)
+                if let file = sent.file { Label(file.name, systemImage: "paperclip").lineLimit(1) }
+                Text(sent.text).font(DeskStyle.text).textSelection(.enabled).lineLimit(3)
+                FailedSend(desk: desk, sent: sent)
             }
-            .frame(height: 108)
-            .background(Color(nsColor: .controlBackgroundColor))
-            Divider()
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.top, 8)
         }
+    }
+}
+
+/// What this person needs from the owner, above the chat and away from the message box.
+/// One at a time; a long request scrolls inside the card, and its buttons stay in view.
+private struct QuestionShelf: View {
+    let desk: DeskSession
+    let person: ChatEmployee
+    let maximum: CGFloat
+    @State private var shown: QuestionPin.ID?
+    @State private var requestHeight: CGFloat = 0
+
+    var body: some View {
+        let pins = desk.pins(for: person.id)
+        if desk.pinsUnavailable {
+            note("Can’t check whether \(person.name) needs you right now")
+        } else if let warning = desk.inbox?.shelfNote(for: person.id, name: person.name) {
+            note(warning)
+        }
+        if !pins.isEmpty, desk.editor == nil {
+            // The open one stays open when another is answered or arrives.
+            let index = pins.firstIndex { $0.id == shown } ?? 0
+            card(pins, index)
+        }
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text).font(DeskStyle.small).foregroundStyle(DeskStyle.quiet)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16).padding(.top, 8)
+    }
+
+    private func card(_ pins: [QuestionPin], _ index: Int) -> some View {
+        let item = pins[index].item
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Label("Needs you", systemImage: "hand.raised.fill")
+                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(DeskStyle.amberText)
+                Spacer(minLength: 0)
+                if let asked = item?.timestamp, let time = MessageClock().asked(asked) {
+                    Text("Asked \(time)").help(MessageClock().full(asked) ?? "")
+                }
+                if pins.count > 1 {
+                    step("chevron.left", "Previous request", to: index - 1, pins)
+                    Text("\(index + 1) of \(pins.count)").monospacedDigit()
+                    step("chevron.right", "Next request", to: index + 1, pins)
+                }
+            }
+            .font(DeskStyle.small).foregroundStyle(DeskStyle.quiet)
+            if let item {
+                request(item)
+                if item.canAnswer {
+                    Button("Review question") { Task { await desk.openPin(item) } }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(desk.busy || desk.recovery != nil)
+                }
+            } else {
+                Text("This request can’t be read right now. Desk keeps trying.").font(DeskStyle.text)
+            }
+        }
+        .padding(12)
+        .background(DeskStyle.amberBack, in: RoundedRectangle(cornerRadius: 10))
+        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(DeskStyle.amber) }
+        .padding(.horizontal, 16).padding(.top, 12)
+        .accessibilityElement(children: .contain)
+    }
+
+    private func request(_ item: Item) -> some View {
+        let body = VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: item.title).font(DeskStyle.title)
+            if let rest = item.details { Text(verbatim: rest).font(DeskStyle.text).lineSpacing(3) }
+        }
+        .textSelection(.enabled)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        // As tall as the request, up to a limit. Past that it scrolls.
+        return ScrollView {
+            body.background {
+                GeometryReader { text in
+                    Color.clear.onChange(of: text.size.height, initial: true) { _, height in requestHeight = height }
+                }
+            }
+        }
+        .frame(height: min(max(requestHeight, 20), max(60, maximum * 0.4)))
+    }
+
+    private func step(_ symbol: String, _ label: String, to index: Int, _ pins: [QuestionPin]) -> some View {
+        Button { shown = pins[index].id } label: { Image(systemName: symbol) }
+            .buttonStyle(.plain).disabled(!pins.indices.contains(index))
+            .help(label).accessibilityLabel(label)
     }
 }

@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct AttachmentComposer: View {
     let desk: DeskSession
     let target: DeskSession.Destination
+    let name: String
     let maximum: CGFloat
     @State private var loading = false
     @State private var notice: String?
@@ -15,9 +16,9 @@ struct AttachmentComposer: View {
     private var file: DraftFile? { desk.file(at: target) }
 
     var body: some View {
-        VStack(alignment: .leading) {
-            if loading { Text("Preparing attachment…").font(.caption) }
-            if let notice { Text(notice).font(.caption).foregroundStyle(.orange) }
+        VStack(alignment: .leading, spacing: 4) {
+            if loading { Text("Preparing attachment…").font(DeskStyle.small).padding(.horizontal, 8) }
+            if let notice { Text(notice).font(DeskStyle.small).foregroundStyle(DeskStyle.bad).padding(.horizontal, 8) }
             if let file {
                 HStack {
                     if file.mime.hasPrefix("image/"), let image = NSImage(data: file.bytes) {
@@ -28,14 +29,25 @@ struct AttachmentComposer: View {
                     Text(file.name).lineLimit(1).truncationMode(.middle)
                     Text(file.bytes.count.formatted(.byteCount(style: .file))).foregroundStyle(.secondary)
                     Button("Remove") { desk.attach(nil, at: target); notice = nil }.disabled(loading)
-                }.font(.callout)
+                }.font(.system(size: 13)).padding(.horizontal, 8)
             }
-            HStack {
-                VStack {
-                    Button(action: choose) { Image(systemName: "paperclip") }
-                        .help("Attach or replace a file · up to 10 MiB")
-                    Button { confirmCapture = true } label: { Image(systemName: "camera.viewfinder") }
-                        .help("Capture a region")
+            Composer(text: Binding(
+                get: { desk.draft(at: target) },
+                set: { desk.edit($0, at: target) }
+            ), maximum: maximum - 60, pasteAttachment: paste, send: send)
+            .overlay(alignment: .topLeading) {
+                if desk.draft(at: target).isEmpty {
+                    // Lines up with the text view's own inset.
+                    Text("Message \(name)").font(DeskStyle.text).foregroundStyle(DeskStyle.quiet)
+                        .padding(.leading, 9).padding(.top, 8)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
+            .help("Return sends · In a list, Return adds an item and ⌘Return sends · Shift-Return adds a line · ⌘B bold · ⌘I italic")
+            HStack(spacing: 4) {
+                Group {
+                    tool("paperclip", "Attach or replace a file · up to 10 MiB", choose)
+                    tool("camera.viewfinder", "Capture a region of the screen") { confirmCapture = true }
                         .alert("Capture a region?", isPresented: $confirmCapture) {
                             Button("Cancel", role: .cancel) {}
                             Button("Capture") { capture() }
@@ -43,21 +55,30 @@ struct AttachmentComposer: View {
                             Text("Desk needs Screen Recording permission to preview your selection. Nothing uploads until Send.")
                         }
                 }.disabled(loading)
-                Composer(text: Binding(
-                    get: { desk.draft(at: target) },
-                    set: { desk.edit($0, at: target) }
-                ), maximum: maximum, pasteAttachment: paste, send: send)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
-                .help("Return sends · In a list, Return adds an item and ⌘Return sends · Shift-Return adds a line · ⌘B bold · ⌘I italic")
-                Button("Send", action: send)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(loading || !desk.canCompose || !ChatSubmission.allowed(desk.draft(at: target), file: file))
+                Spacer(minLength: 0)
+                Button(action: send) {
+                    Image(systemName: "arrow.up").font(.system(size: 13, weight: .semibold)).frame(width: 18, height: 18)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(loading || !desk.canCompose || !ChatSubmission.allowed(desk.draft(at: target), file: file))
+                .help("Send").accessibilityLabel("Send")
             }
-        }.padding()
+        }
+        .padding(6)
+        .background(DeskStyle.box, in: RoundedRectangle(cornerRadius: 10))
+        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(DeskStyle.line) }
+        .padding(.horizontal, 16).padding(.bottom, 14).padding(.top, 4)
         .onDrop(of: [.fileURL, .png, .jpeg], isTargeted: nil, perform: drop)
         .onDisappear { active = false }
         .onAppear { active = true }
+    }
+
+    private func tool(_ symbol: String, _ help: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 14)).foregroundStyle(DeskStyle.quiet)
+                .frame(width: 28, height: 26).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(help).accessibilityLabel(help)
     }
 
     private func send() {

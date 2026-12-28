@@ -4,7 +4,7 @@ import SwiftUI
 struct MessageBody: View {
     let text: String
     var body: some View {
-        Text(Markdown.render(text)).textSelection(.enabled)
+        Text(Markdown.render(text)).font(DeskStyle.text).lineSpacing(3).textSelection(.enabled)
     }
 }
 
@@ -83,8 +83,10 @@ struct Composer: NSViewRepresentable {
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
+        scroll.drawsBackground = false
         let view = DraftView()
         view.isRichText = false
+        view.drawsBackground = false
         view.allowsUndo = true
         view.isAutomaticQuoteSubstitutionEnabled = false
         view.isAutomaticDashSubstitutionEnabled = false
@@ -119,6 +121,6 @@ struct Composer: NSViewRepresentable {
         let size = NSSize(width: max(1, width - 34), height: CGFloat.greatestFiniteMagnitude)
         let bounds = (text + " " as NSString).boundingRect(with: size,
             options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: NSFont.systemFont(ofSize: 14)])
-        return CGSize(width: width, height: max(88, min(maximum, ceil(bounds.height) + 18)))
+        return CGSize(width: width, height: max(34, min(maximum, ceil(bounds.height) + 18)))
     }
 }

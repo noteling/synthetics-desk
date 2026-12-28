@@ -1,12 +1,35 @@
 import DeskCore
 import SwiftUI
 
-// Local sends and history use identical chrome through acknowledgement.
-extension View {
-    func messageSurface(outgoing: Bool) -> some View {
-        padding(.horizontal, 16).padding(.vertical, 8)
-            .background(outgoing ? Color.accentColor.opacity(0.24) : Color.secondary.opacity(0.11),
-                        in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+/// One message: who, when, what. Everyone is on the left, so long answers get the full width.
+/// A message on its way uses the same row as one in the history, so nothing jumps when it arrives.
+struct MessageRow<Content: View>: View {
+    let avatar: Avatar
+    let name: String
+    var time: String?
+    var fullTime: String?
+    /// Off when the message above is from the same person moments before.
+    var header = true
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            if header { avatar } else { Color.clear.frame(width: avatar.size, height: 1) }
+            VStack(alignment: .leading, spacing: 4) {
+                if header {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(name).font(DeskStyle.name)
+                        if let time {
+                            Text(time).font(DeskStyle.small).foregroundStyle(DeskStyle.quiet).help(fullTime ?? "")
+                        }
+                    }
+                }
+                content()
+            }
+            .frame(maxWidth: 760, alignment: .leading)
+            Spacer(minLength: 0)
+        }
+        .padding(.top, header ? 12 : 4)
     }
 }
 
@@ -19,6 +42,11 @@ struct ChatBubble: View {
     let newReply: Bool
     /// Set on the first message of a day.
     var day: String?
+    /// Written soon after the message above.
+    var close = false
+    /// The owner's latest message, the only one that says it was sent.
+    var latest = false
+    var person: ChatEmployee?
     let admin: () -> Void
 
     var viewportHeight: CGFloat = 0
@@ -26,70 +54,66 @@ struct ChatBubble: View {
     var observeReply = false
     var onViewed: () -> Void = {}
 
+    private var mine: Bool { message.direction == .human }
+    private var avatar: Avatar {
+        if !mine, let person { return Avatar(person) }
+        return .you
+    }
+
     var body: some View {
-        let turn = message.direction.turn(after: previous)
-        VStack(spacing: 0) {
+        let clock = MessageClock()
+        VStack(alignment: .leading, spacing: 0) {
             if let day {
-                HStack {
+                HStack(spacing: 12) {
                     VStack { Divider() }
-                    Text(day).font(.caption.weight(.medium)).foregroundStyle(.secondary).fixedSize()
+                    Text(day).font(.system(size: 12, weight: .medium)).foregroundStyle(DeskStyle.quiet).fixedSize()
                     VStack { Divider() }
-                }.padding(.vertical, 8).accessibilityElement(children: .combine)
-            } else if turn.divider {
-                Divider().padding(.vertical, 8)
+                }.padding(.top, 16).accessibilityElement(children: .combine)
             }
-            HStack(spacing: 0) {
-                if turn.right { Spacer(minLength: 36) }
-                VStack(alignment: turn.right ? .trailing : .leading, spacing: 4) {
-                    if turn.header || day != nil {
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(turn.right ? "You" : name).font(.callout.weight(.semibold))
-                            if let time = MessageClock().time(message.time) {
-                                Text(time).font(.caption2).foregroundStyle(.secondary)
-                                    .help(MessageClock().full(message.time) ?? "")
-                            }
-                        }
-                    }
-                    if newReply {
-                        Text("New reply").font(.caption2).foregroundStyle(.secondary)
-                            .padding(.horizontal, 6).background(.quaternary, in: Capsule())
-                    }
-                    VStack(alignment: .leading) {
-                        if !message.text.isEmpty { MessageBody(text: message.text) }
-                        if let media = message.media, let desk, let target = desk.destination {
-                            MediaView(desk: desk, target: target, row: message, media: media,
-                                      viewportHeight: viewportHeight)
-                                .id(media).id(target)
-                        } else if message.mediaUnavailable || message.kind == .attachment {
-                            Text("Media unavailable")
-                        }
-                    }
-                        // A divider or sender header alone isn't a viewed reply.
-                        .background {
-                            if observeReply {
-                                GeometryReader { row in
-                                    let frame = row.frame(in: .named("timeline"))
-                                    let visible = viewportHeight > 0 && frame.height > 0 &&
-                                        frame.maxY > 0 && frame.minY < viewportHeight
-                                    Color.clear.onChange(of: visible && active, initial: true) { _, showing in
-                                        if showing { onViewed() }
-                                    }
-                                }
-                            }
-                        }
-                        .messageSurface(outgoing: turn.right)
-                    if message.receipt.visible(from: message.direction, next: next) {
-                        Text("\(message.channel) · \(message.receipt.rawValue)")
-                            .font(.caption2).foregroundStyle(.secondary)
-                            .help(MessageClock().full(message.time) ?? "")
-                    }
-                    switch message.kind {
-                    case .question: Button("Check Admin → Needs you") { admin() }
-                    case .approval: Text("Approval · Use the web desk.")
-                    case .attachment, .message: EmptyView()
-                    }
+            MessageRow(avatar: avatar, name: mine ? "You" : name, time: clock.time(message.time),
+                       fullTime: clock.full(message.time),
+                       header: message.direction.turn(after: previous).header || day != nil || !close || newReply) {
+                if newReply { Tag(text: "New", back: .accentColor, front: .white) }
+                content.background { if observeReply { watcher } }
+                if let status {
+                    Text(status).font(DeskStyle.small)
+                        .foregroundStyle(message.receipt == .failed ? DeskStyle.bad : DeskStyle.quiet)
                 }
-                if !turn.right { Spacer(minLength: 36) }
+                switch message.kind {
+                case .question: Button("Check Admin → Needs you") { admin() }
+                case .approval: Text("This needs your approval. Use the web desk.").font(DeskStyle.small)
+                case .attachment, .message: EmptyView()
+                }
+            }
+        }
+    }
+
+    private var status: String? {
+        guard !mine else { return latest ? "Sent" : nil }
+        return message.receipt == .failed ? "Only shown here. Sending it to your other apps failed." : nil
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading) {
+            if !message.text.isEmpty { MessageBody(text: message.text) }
+            if let media = message.media, let desk, let target = desk.destination {
+                MediaView(desk: desk, target: target, row: message, media: media,
+                          viewportHeight: viewportHeight)
+                    .id(media).id(target)
+            } else if message.mediaUnavailable || message.kind == .attachment {
+                Text("This file can’t be shown.").font(DeskStyle.text).foregroundStyle(DeskStyle.quiet)
+            }
+        }
+    }
+
+    // A day line or a name alone isn't a viewed reply.
+    private var watcher: some View {
+        GeometryReader { row in
+            let frame = row.frame(in: .named("timeline"))
+            let visible = viewportHeight > 0 && frame.height > 0 &&
+                frame.maxY > 0 && frame.minY < viewportHeight
+            Color.clear.onChange(of: visible && active, initial: true) { _, showing in
+                if showing { onViewed() }
             }
         }
     }
@@ -102,10 +126,10 @@ private struct MediaView: View {
     let media: Media
     let viewportHeight: CGFloat
 
-    // Leave room for bubble chrome, transcript padding and the previous
-    // message. Reserve the same space before and after the async download:
+    // Leave room for the name, the file's own line, transcript padding and the
+    // previous message. Reserve the same space before and after the async download:
     // growing a row under a bottom anchor scrolls the history away.
-    private var thumbnailHeight: CGFloat { min(220, max(36, viewportHeight - 174)) }
+    private var thumbnailHeight: CGFloat { min(240, max(36, viewportHeight - 150)) }
     private var isImage: Bool { ["image/png", "image/jpeg"].contains(media.mime) }
 
     @State private var preview: NSImage?

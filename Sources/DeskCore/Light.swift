@@ -15,17 +15,37 @@ public struct EmployeeLight {
     public let state: State
     public let label: String
     public private(set) var old = false
+    private var reason: String
+    private var age: String?
+
+    /// The mark in words, for the top of the chat. `label` adds the detail, for a tooltip.
+    public var words: String {
+        let now = switch state {
+        case .free: "Free"
+        case .needs: "Needs you"
+        case .busy: reason == "Queued" ? "Hasn’t started on your message yet" : reason
+        case .off where reason == "Worker down": "Off · Not running"
+        case .impaired where reason == "Routine quarantined": "Partly off · One of its routines stopped"
+        case .off, .impaired: state.rawValue + " · " + reason
+        case .checking: "Checking status…"
+        case .unavailable: "Can’t tell whether this person is working"
+        }
+        return age.map { now + " · " + $0 } ?? now
+    }
 
     func aged(_ age: String) -> Self {
         guard state != .unavailable else { return self }
         var copy = Self(state, detail + " · " + age)
         copy.old = true
+        copy.reason = reason
+        copy.age = age
         return copy
     }
     private let detail: String
     init(_ state: State, _ label: String) {
         self.state = state
         detail = label
+        reason = label
         self.label = [.unavailable, .checking].contains(state) ? state.rawValue : state.rawValue + " · " + label
     }
 }

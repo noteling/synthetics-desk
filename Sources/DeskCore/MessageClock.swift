@@ -16,6 +16,20 @@ public struct MessageClock {
         return parser.date(from: raw)
     }
 
+    /// Whether a message follows the one before closely enough to share its name and time.
+    public func continues(_ raw: String, after previous: String?) -> Bool {
+        guard let date = Self.date(raw), let before = previous.flatMap(Self.date) else { return false }
+        return calendar.isDate(before, inSameDayAs: date) && (0..<600).contains(date.timeIntervalSince(before))
+    }
+
+    /// The time alone today, with the date before that.
+    public func asked(_ raw: String, now: Date = .now) -> String? {
+        Self.date(raw).map { format($0, calendar.isDate($0, inSameDayAs: now) ? "jmm" : "MMMdjmm") }
+    }
+
+    /// For a message still on this Mac.
+    public func time(_ date: Date) -> String { format(date, "jmm") }
+
     /// "8:29 PM". Nil when the time can't be read: show none rather than raw text.
     public func time(_ raw: String) -> String? {
         Self.date(raw).map { format($0, "jmm") }
