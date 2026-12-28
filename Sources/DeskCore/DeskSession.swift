@@ -96,6 +96,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     /// Messages that would be lost if this connection ended now.
     public var unsentCount: Int { blocked.count + queued.count }
     private var drafts = [Destination: String]()
+    var fixing = [String: FixStep]()
     @ObservationIgnored private var pulse = TypingPulse()
     @ObservationIgnored private var idle: Task<Void, Never>?
     @ObservationIgnored private var signal: Task<Void, Never>?
@@ -733,6 +734,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         replies.removeAll()
         replyDrafts.removeAll()
         notices.removeAll()
+        fixing.removeAll()
         editor = nil
         result = nil
         cookie = nil
