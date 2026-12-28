@@ -86,15 +86,18 @@ with fresh authorization. A later refusal cannot disprove an earlier write.
 Never replay across pairings. Clear retry authority immediately on validated acceptance.
 Show pending and queued bubbles inline, scrolling to a new local send. Keep
 a display-only accepted preview (text and filename, not file bytes) until
-a matching human message ID arrives, the conversation changes, or chat
+a matching human message ID arrives or chat
 is cleared. Do not interpret a missing echo as permission to retry.
 Serialize queued sends, using the returned thread for followers in the same
 batch. Pause on failure; an identical retry accepted by the server
 resumes the queue. Dismiss or history reconciliation leaves the next send
 on hold for manual confirmation. Human Desk history rows may include request_id (UUID)
 for reconciliation when a receipt was lost. Poll the active employee’s
-timeline every two seconds in foreground; refresh immediately after
-send. Keep the last view during transient poll outages, not scope failures.
+timeline every two seconds in foreground; refresh only that timeline
+immediately after send. Select an employee before their timeline arrives:
+show the header, their own draft and either their earlier loaded messages or
+a loading state, never another employee’s messages. A repeated selection
+doesn’t restart a read that is under way. Keep the last view during transient poll outages, not scope failures.
 Merge new rows by ID through the previous newest row, preserving older
 pages and their cursor. If four pages cannot bridge a burst, restart from
 those fresh pages rather than display a gap. A complete response replaces
@@ -122,13 +125,22 @@ Alert actions are fixture-only in AnswerTests; no OS notifications.
 
 ## Activity and formatting
 
-After reading the timeline each foreground poll reloads as many employee
-pages as are open. Missing or null processing means idle. Otherwise the
+A separate foreground poll reloads as many employee pages as are open,
+resting at least two seconds and at least as long as the read took. A slow
+or failed one never delays the timeline or clears a status. Missing or null processing means idle. Otherwise the
 employee row may include processing: {state: "queued" or "running",
 started_at: null or UTC ISO8601, message_id: opaque ChatMessage.id}.
 The engine scopes this to the paired human's own direct messages and clears
 the signal on reply or run end. Show only activity, not the message ID.
-Duration starts at running, not queued. Hide indicators on a poll error.
+Duration starts at running, not queued. Hide the typing line on a timeline
+error.
+
+A sidebar status needs both this list and the inbox, and is as old as the
+older of the two, counted from request start. Mark it as old after 60
+seconds instead of dropping it. Drop it if the inbox is refused (4xx). When
+one employee’s own read fails, keep their last status, marked, for up to 60
+seconds, then show it as unavailable. Undelivered messages (health "route")
+and unshared questions are notes on a status, not a status of their own.
 
 The composer sends the unchanged Markdown string. Both sides use the
 same display subset: single-level bold, italic, inline and fenced code,
