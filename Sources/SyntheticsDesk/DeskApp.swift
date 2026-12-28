@@ -81,8 +81,7 @@ private struct DeskView: View {
                 VStack(spacing: 0) {
                     if let model = desk.chat {
                         if desk.chatError != nil {
-                            Text("Can’t update this chat right now. Trying again…").font(DeskStyle.small)
-                                .foregroundStyle(DeskStyle.quiet).modifier(TopStrip())
+                            ChatTrouble()
                         }
                         ChatBrowser(chat: model, desk: desk, navigate: { action in
                             Task { await desk.chatRead(action) }
@@ -290,6 +289,14 @@ private struct DeskView: View {
 }
 
 /// A line at the top of the window, clear of its close and zoom buttons.
+/// Above the chat when it can't be read. On its own so that a test can show it without the whole app.
+struct ChatTrouble: View {
+    var body: some View {
+        Text("Can’t update this chat right now. Trying again…").font(DeskStyle.small)
+            .foregroundStyle(DeskStyle.quiet).modifier(TopStrip())
+    }
+}
+
 private struct TopStrip: ViewModifier {
     func body(content: Content) -> some View {
         content.padding(.leading, 84).padding(.trailing, 16).padding(.vertical, 8)

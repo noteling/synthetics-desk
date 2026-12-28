@@ -365,14 +365,15 @@ private let tall = String(repeating: "A line of a long answer.\n\n", count: 60) 
 
 /// The app's window has no title bar of its own, so what stands above the chat is in the title area:
 /// "Test only", "Can’t update this chat right now". The chat must not paint over it.
-@MainActor @Test func longChatLeavesTheLineAboveItVisible() async throws {
+@MainActor @Test(arguments: ["strip", "warning"])
+func longChatLeavesTheLineAboveItVisible(line: String) async throws {
     let stage = try await Stage(seed: 1)
     defer { stage.window.contentView = nil }
     stage.window.styleMask.insert(.fullSizeContentView)
     stage.window.titlebarAppearsTransparent = true
     stage.window.titleVisibility = .hidden
     stage.window.contentView = NSHostingView(rootView: VStack(spacing: 0) {
-        Color(.sRGB, red: 1, green: 0, blue: 0).frame(height: 28)
+        if line == "strip" { Color(.sRGB, red: 1, green: 0, blue: 0).frame(height: 28) } else { ChatTrouble() }
         LiveChat(desk: stage.desk)
     }.ignoresSafeArea(.container, edges: .top))
     stage.window.contentView?.layoutSubtreeIfNeeded()
@@ -382,8 +383,20 @@ private let tall = String(repeating: "A line of a long answer.\n\n", count: 60) 
     let image = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
     view.cacheDisplay(in: view.bounds, to: image)
     let scale = CGFloat(image.pixelsWide) / view.bounds.width
-    for x in [200.0, 700] { // above the people, above the messages
-        let color = try #require(image.colorAt(x: Int(x * scale), y: Int(14 * scale))?.usingColorSpace(.sRGB))
-        #expect(color.redComponent > 0.8 && color.greenComponent < 0.3, "x \(x): \(color)")
+    func color(_ x: CGFloat, _ y: CGFloat) throws -> NSColor {
+        try #require(image.colorAt(x: Int(x * scale), y: Int(y * scale))?.usingColorSpace(.sRGB))
+    }
+    if line == "strip" {
+        for x in [200.0, 700] { // above the people, above the messages
+            let seen = try color(x, 14)
+            #expect(seen.redComponent > 0.8 && seen.greenComponent < 0.3, "x \(x): \(seen)")
+        }
+    } else { // painted over, everything above the people is one color; with the words there it isn't
+        var light: [CGFloat] = []
+        for x in stride(from: 90.0, to: 210, by: 0.5) {
+            for y in stride(from: 6.0, to: 26, by: 0.5) { light.append(try color(x, y).brightnessComponent) }
+        }
+        let range = try #require(light.max()) - #require(light.min())
+        #expect(range > 0.2, "\(range)")
     }
 }
