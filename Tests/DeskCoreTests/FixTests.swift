@@ -4,7 +4,7 @@ import Testing
 
 @MainActor private final class Fixing {
     var fixes: String? = #"[{"action":"restart","label":"Restart","text":"Cedar isn’t running"}]"#
-    var plan = (200, #"{"title":"Restart Cedar?","text":"It starts again.","confirm":"Restart","seen":"","nonce":"n","token":"t"}"#)
+    var plan = (200, #"{"title":"Restart Cedar?","text":"It starts again.","confirm":"Restart","seen":"100","nonce":"n","token":"t"}"#)
     /// What each POST gets, or nil for a lost connection.
     var answers = [(Int, String)?]()
     var paths = [String](), posts = [[String: String]]()
@@ -62,7 +62,7 @@ private let done = (200, #"{"receipt":"done","text":"Cedar is running again."}"#
     let click = desk.startFix(for: "cedar")
     #expect(desk.startFix(for: "cedar") == nil) // a second press while the first is on its way
     await click?.value
-    #expect(service.posts == [["nonce": "n", "token": "t", "seen": ""]])
+    #expect(service.posts == [["nonce": "n", "token": "t", "seen": "100"]])
     #expect(desk.fixStep(for: "cedar") == .said("Cedar is running again."))
 }
 
