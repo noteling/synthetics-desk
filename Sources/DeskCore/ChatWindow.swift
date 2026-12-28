@@ -2,18 +2,21 @@ import Foundation
 
 /// Which of the loaded messages are on screen, oldest first. The list builds every row it is given,
 /// so it is never given more than `limit`, however long the chat or however many older pages are loaded.
+/// Only what arrives while he reads further up comes on top of that, and at most `limit` again.
 public struct ChatWindow: Equatable {
     public static let limit = 40
     public static let step = 26
 
     /// The newest message shown while he reads older ones. nil follows the latest.
     private var last: String?
+    /// Whether what arrives after `last` is shown below it.
+    private var grows = false
     public init() {}
 
     public func range(in ids: [String]) -> Range<Int> {
         // A message that is gone (a fresh first page) means back to the latest.
-        let end = last.flatMap { ids.firstIndex(of: $0) }.map { $0 + 1 } ?? ids.count
-        return max(0, end - Self.limit)..<end
+        guard let end = held(in: ids) else { return max(0, ids.count - Self.limit)..<ids.count }
+        return max(0, end - Self.limit)..<(grows ? min(end + Self.limit, ids.count) : end)
     }
 
     public func showsLatest(in ids: [String]) -> Bool { range(in: ids).upperBound == ids.count }
@@ -32,16 +35,20 @@ public struct ChatWindow: Equatable {
         show(from: index - Self.step, in: ids)
     }
 
-    public mutating func latest() { last = nil }
+    public mutating func latest() { (last, grows) = (nil, false) }
 
-    /// He is reading further up: keep exactly these rows, so a new reply can't move what he reads.
+    /// He is reading further up: keep these rows and put a new reply below them, so it can't move what he
+    /// reads and is there when he scrolls down.
     public mutating func hold(in ids: [String]) {
-        if showsLatest(in: ids) { last = ids.last }
+        guard showsLatest(in: ids), !(grows && held(in: ids) != nil) else { return }
+        (last, grows) = (ids.last, true)
     }
+
+    private func held(in ids: [String]) -> Int? { last.flatMap { ids.firstIndex(of: $0) }.map { $0 + 1 } }
 
     private mutating func show(from start: Int, in ids: [String]) {
         let end = min(max(0, start) + Self.limit, ids.count)
-        last = ids[end - 1]
+        (last, grows) = (ids[end - 1], end == ids.count)
     }
 }
 

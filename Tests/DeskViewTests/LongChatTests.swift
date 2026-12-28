@@ -330,6 +330,28 @@ private let tall = String(repeating: "A line of a long answer.\n\n", count: 60) 
     }
 }
 
+/// What arrived while he read further up is there when he scrolls down, without a click, and the chat follows again.
+@MainActor @Test func longChatShowsWhatArrivedWhenYouScrollDown() async throws {
+    let stage = try await Stage(seed: 1)
+    defer { stage.window.contentView = nil }
+    try await stage.go(to: stage.room() / 2)
+    let room = try stage.room(), place = try stage.place(), before = try stage.picture()
+    try await stage.arrive(tall)
+    try await stage.arrive("Yes.")
+    #expect(try stage.room() > room + 500) // a tall reply is below, not just a link
+    let now = try stage.place()
+    #expect(abs(now - place) < 2) // and what he reads hasn't moved
+    #expect(try stage.picture() == before)
+    let scroll = try stage.scroll(), grown = try stage.room()
+    scroll.contentView.scroll(to: NSPoint(x: 0, y: grown))
+    scroll.reflectScrolledClipView(scroll.contentView)
+    try await stage.settle()
+    #expect(try stage.fromEnd() < 40)
+    #expect(try stage.room() < grown) // the oldest rows leave again, so the chat doesn't keep growing
+    try await stage.arrive(tall)
+    #expect(try stage.fromEnd() < 40)
+}
+
 /// Writing while he reads further up takes him to his message, and the answer stays in view.
 @MainActor @Test func longChatGoesToWhatYouSend() async throws {
     let stage = try await Stage(seed: 3)

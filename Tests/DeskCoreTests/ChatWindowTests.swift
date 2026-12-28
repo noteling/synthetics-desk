@@ -40,12 +40,18 @@ private func ids(_ range: Range<Int>) -> [String] { range.map { "m\($0)" } }
     window.hold(in: loaded)
     #expect(window.range(in: loaded) == 60..<100) // holding changes nothing on screen
     loaded += ["new"]
-    #expect(window.range(in: loaded) == 60..<100)
-    #expect(!window.showsLatest(in: loaded))
+    #expect(window.range(in: loaded) == 60..<101) // below what he reads, and nothing leaves above it
+    #expect(window.showsLatest(in: loaded))
     window.hold(in: loaded) // still reading: a second hold doesn't jump ahead
-    #expect(window.range(in: loaded) == 60..<100)
+    #expect(window.range(in: loaded) == 60..<101)
+    let many = loaded + ids(200..<300)
+    #expect(window.range(in: many) == 60..<140) // a chat left scrolled up stays small
+    #expect(!window.showsLatest(in: many))
     window.latest()
     #expect(window.range(in: loaded) == 61..<101)
+    window.hold(in: loaded)
+    window.hold(in: ids(500..<600)) // the rows he read are gone: hold the ones shown now
+    #expect(window.range(in: ids(500..<601)) == 60..<101)
 }
 
 @Test func onlyScrollingUpLeavesTheEnd() {
