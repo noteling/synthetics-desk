@@ -32,7 +32,7 @@ private func response(_ request: URLRequest, _ status: Int, _ header: String = c
     #expect(post.httpMethod == "POST")
     #expect(post.value(forHTTPHeaderField: "Origin") == origin)
     #expect(post.value(forHTTPHeaderField: "Content-Type") == "application/x-www-form-urlencoded")
-    #expect(post.httpBody == Data("code=a%2Bb%26%20c".utf8))
+    #expect(post.httpBody == Data("code=a%2Bb%26%20c&keep=1".utf8))
     #expect(post.value(forHTTPHeaderField: "Cookie") == nil)
     #expect(get.url?.absoluteString == origin + "/api/v1/inbox")
     #expect(get.httpMethod == "GET")
@@ -118,6 +118,7 @@ private func response(_ request: URLRequest, _ status: Int, _ header: String = c
     var count = 0
     var session: DeskSession?
     let desk = DeskSession { request in
+        if request.url!.path == "/api/v1/disconnect" { return (Data(), response(request, 200)) }
         count += 1
         if count == 1 { return (Data(), response(request, 303)) }
         #expect(session?.placeholder == "Loading inbox…")
@@ -164,4 +165,17 @@ private func response(_ request: URLRequest, _ status: Int, _ header: String = c
     }
     await desk.pair("code")
     #expect(desk.placeholder == nil)
+}
+
+@MainActor @Test func adminPartialFeed() async throws {
+    let partial = Data(#"{"questions_incomplete":true,"needs_you":[],"worth_noticing":[],"blockers":[],"you_could":[]}"#.utf8)
+    var calls = 0
+    let desk = DeskSession { request in
+        calls += 1
+        if calls == 1 { return (Data(), response(request, 303)) }
+        return (partial, response(request, 200))
+    }
+    await desk.pair("code")
+    #expect(desk.placeholder == nil)
+    #expect(desk.inbox?.questionsIncomplete == true)
 }

@@ -40,7 +40,8 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     public var placeholder: String? {
         guard paired else { return busy ? "Connecting…" : pairingTitle }
         guard let inbox else { return busy ? "Loading inbox…" : "Inbox unavailable" }
-        return message == nil && inbox.teamRows == nil && inbox.needs_you.isEmpty && inbox.worth_noticing.isEmpty &&
+        return message == nil && !pinsUnavailable && !inbox.questionsIncomplete && inbox.teamRows == nil &&
+            inbox.needs_you.isEmpty && inbox.worth_noticing.isEmpty &&
             inbox.blockers.isEmpty && inbox.you_could.isEmpty ? "You’re all caught up" : nil
     }
     public private(set) var outgoing: ChatSubmission?
@@ -53,7 +54,18 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         }
     }
     private var batchTarget: Destination?
-    private var queued = [(text: String, file: DraftFile?)]()
+    private var queued = [ChatSubmission]()
+    private var accepted = [LocalBubble]()
+
+    public func localBubbles(for employee: String) -> [LocalBubble] {
+        guard employee == destination?.employee else { return [] }
+        var rows = accepted.filter { $0.employee == employee }
+        if let outgoing, outgoing.employee == employee, outgoing.state == .pending {
+            rows.append(LocalBubble(outgoing))
+        }
+        rows += queued.filter { $0.employee == employee }.map { LocalBubble($0, queued: true) }
+        return rows
+    }
     private var files = [Destination: DraftFile]()
     public var queuedCount: Int { queued.count }
     private var drafts = [Destination: String]()
@@ -130,17 +142,52 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     public private(set) var inbox: Inbox? {
         didSet { pinBoard.update(inbox) }
     }
-    public private(set) var message: String?
+    public private(set) var message: String? {
+        didSet { if message != Reply.approvalRequired.description { approvalItem = nil } }
+    }
 
     typealias Send = @MainActor (URLRequest) async throws -> (Data, HTTPURLResponse)
     private let send: Send
 
-    public convenience init() {
-        self.init { try await DeskTransport.send($0) }
+    private let store: (any SessionStore)?
+
+    public convenience init(store: (any SessionStore)? = nil) {
+        self.init(store: store) { try await DeskTransport.send($0) }
     }
 
-    init(send: @escaping Send) {
+    private let sleepForIdle: @MainActor (Duration) async throws -> Void
+
+    init(store: (any SessionStore)? = nil,
+         sleepForIdle: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+         send: @escaping Send) {
+        self.store = store
+        self.sleepForIdle = sleepForIdle
         self.send = send
+    }
+
+    /// Reconnect with the session saved by an earlier launch. Only the server decides
+    /// whether it is still good: until it says no, an unreachable desk keeps the session.
+    public func resume() async {
+        guard !busy, !paired, let store else { return }
+        do {
+            guard let saved = try store.load() else { return }
+            port = saved.port
+            cookie = saved.cookie
+            didPair = true
+        } catch {
+            message = "Desk couldn’t read its saved connection. Connect with a new code."
+            return
+        }
+        await chatRead(.start)
+    }
+
+    public var unreachable: Bool { paired && chat == nil && chatError == .unavailable }
+
+    /// Foreground poll. Opens chat once the desk answers, for example after a login
+    /// where Desk starts before the service.
+    public func pollChat() async {
+        guard readID == nil else { return }
+        await chatRead(unreachable ? .start : .poll)
     }
 
     public func openChat(_ code: String, port: String) async {
@@ -171,7 +218,8 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         request.setValue(origin, forHTTPHeaderField: "Origin")
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         let escaped = code.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
-        request.httpBody = Data("code=\(escaped)".utf8)
+        // Ask for a session that lasts while it's used. Older engines ignore this and keep 12 hours.
+        request.httpBody = Data("code=\(escaped)&keep=1".utf8)
         guard let (_, response) = try? await send(request) else {
             message = "Start Answer Desk on this Mac or correct port \(port), then pair again."
             return
@@ -179,13 +227,15 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         guard response.url == request.url, response.statusCode == 303,
               let header = response.value(forHTTPHeaderField: "Set-Cookie"),
               let value = header.split(separator: ";").first,
-              value.hasPrefix("desk="), value.count == 69,
-              value.dropFirst(5).allSatisfy({ $0.isHexDigit && $0.isASCII }) else {
+              let session = SavedSession(cookie: String(value), port: port) else {
             message = "Check the Answer Desk port and pair with a fresh one-time code."
             return
         }
-        cookie = String(value)
+        cookie = session.cookie
         didPair = true
+        do { try store?.save(session) } catch {
+            message = "Connected, but Desk couldn’t save this connection. You’ll need a new code after you quit."
+        }
     }
 
     public func refresh() async {
@@ -193,6 +243,27 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         busy = true
         defer { busy = false }
         await loadInbox()
+    }
+
+    // Date both sources from request start, not completion. A suspended
+    // read must not revive status after blur or a visit to Admin.
+    var sidebarTime: () -> ContinuousClock.Instant = { .now }
+    private var sidebarEpoch: UUID?
+    private var rosterRead: ContinuousClock.Instant?
+    private var inboxRead: ContinuousClock.Instant?
+
+    public func setSidebarActive(_ active: Bool) {
+        sidebarEpoch = active ? UUID() : nil
+        rosterRead = nil
+        inboxRead = nil
+    }
+
+    public func sidebarInbox(at now: ContinuousClock.Instant = .now) -> Inbox? {
+        // Allow normal scheduling jitter on 2s roster / 8s inbox polls.
+        guard sidebarEpoch != nil, chatError == nil, !pinsUnavailable,
+              let rosterRead, now < rosterRead + .seconds(6),
+              let inboxRead, now < inboxRead + .seconds(16) else { return nil }
+        return inbox
     }
 
     private var pinReadID: UUID?
@@ -209,6 +280,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     }
 
     private func loadInbox(poll: UUID? = nil) async {
+        let epoch = sidebarEpoch, started = sidebarTime()
         var request = URLRequest(url: URL(string: origin + "/api/v1/inbox")!)
         request.setValue(cookie, forHTTPHeaderField: "Cookie")
         do {
@@ -226,11 +298,16 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             guard response.statusCode == 200 else { throw URLError(.badServerResponse) }
             inbox = nil
             inbox = try JSONDecoder().decode(Inbox.self, from: data).validated()
+            inboxRead = epoch == sidebarEpoch ? started : nil
             pinsUnavailable = false
-            if poll == nil { message = nil }
+            // Only an unchanged, uniquely writable row keeps the browser handoff.
+            if poll == nil || approvalItem.map({ inbox?.containsUniqueTarget($0) != true }) == true {
+                message = nil
+            }
         } catch {
             guard poll == pinReadID else { return }
             pinsUnavailable = true
+            if approvalItem != nil { message = nil }
             if poll != nil { return }
             message = "Check that Answer Desk is running on port \(port), then choose Refresh."
         }
@@ -238,7 +315,8 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
 
     public struct Editor: Identifiable {
         public let id = UUID()
-        public let itemID: String
+        public let itemID, employee: String
+        public let suggestion: Bool
         public let question: Question
         fileprivate let key: QuestionPin.ID
         fileprivate let url: URL
@@ -247,7 +325,11 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     public private(set) var editor: Editor?
     public private(set) var result: Reply?
 
-    public private(set) var approvalURL: URL?
+    private var approvalItem: Item?
+    public var approvalURL: URL? {
+        guard let item = approvalItem else { return nil }
+        return URL(string: origin + "/q/\(item.home)/\(item.ref.id)")
+    }
     public struct Recovery {
         public let home, answer: String
     }
@@ -255,8 +337,12 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     public func dismissRecovery() { recovery = nil }
 
     public func openPin(_ item: Item) async {
+        guard paired, !busy, editor == nil, recovery == nil else { return }
         guard let employee = chat?.employee,
-              pins(for: employee.id).contains(where: { $0.item == item }) else { return }
+              pins(for: employee.id).contains(where: { $0.item == item }) else {
+            message = "Question changed or unavailable. Try Refresh."
+            return
+        }
         await open(item)
     }
 
@@ -271,7 +357,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         defer { busy = false }
         var request = URLRequest(url: url)
         request.setValue(cookie, forHTTPHeaderField: "Cookie")
-        approvalURL = nil
+        approvalItem = nil
         message = nil
         defer {
             if editor == nil && message == nil { message = "Couldn’t open this question. Try Refresh." }
@@ -281,12 +367,12 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             let failure = Reply(status: response.statusCode, body: data, submitted: Data())
             if case .unconfirmed = failure { return }
             if failure == .refresh {
-                await refreshAfterClosure()
+                await refreshAfterRefusal()
                 return
             }
             if failure == .pairAgain { clear() }
             if failure == .approvalRequired {
-                approvalURL = URL(string: origin + "/q/\(item.home)/\(item.ref.id)")
+                approvalItem = item
             }
             message = failure.description
             return
@@ -297,7 +383,9 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
                   !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
               }) else { return }
         message = nil
-        editor = Editor(itemID: item.id, question: question, key: .init(item), url: url)
+        editor = Editor(itemID: item.id, employee: item.employee,
+                        suggestion: inbox?.you_could.contains(item) == true,
+                        question: question, key: .init(item), url: url)
     }
 
     public func close() {
@@ -338,12 +426,12 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
                let answer = payload["answer"] {
                 recovery = Recovery(home: target.key.home, answer: answer)
             }
-            await refreshAfterClosure()
+            await refreshAfterRefusal()
             if paired && reply != .refresh {
                 message = reply == .conflict ? reply.description : "Answer refused. Check the inbox."
             }
         } else if reply == .refresh {
-            await refreshAfterClosure()
+            await refreshAfterRefusal()
         } else if reply == .pairAgain {
             clear()
             message = reply.description
@@ -353,14 +441,14 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     }
 
     // Called while busy: no other editor can open during the reload.
-    private func refreshAfterClosure() async {
+    private func refreshAfterRefusal() async {
         editor = nil
         result = nil
         inbox = nil
         await loadInbox()
         if paired {
-            message = message.map { "Question no longer open; refresh failed. " + $0 }
-                ?? "Question no longer open. Inbox refreshed."
+            message = message.map { "Question unavailable; refresh failed. " + $0 }
+                ?? "Question unavailable. Inbox refreshed."
         }
     }
 
@@ -375,6 +463,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         guard paired, action == .start || chat != nil else { return }
         if action == .poll && readID != nil { return }
         let id = UUID()
+        let epoch = sidebarEpoch, started = sidebarTime()
         readID = id
         defer { if readID == id { readID = nil } }
         do {
@@ -390,33 +479,62 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             }
             guard readID == id else { return }
             if updated.employee?.id != destination?.employee { stopTyping() }
+            // A stale poll is not an echo. Keep accepted previews until
+            // their human rows arrive or we leave this conversation.
+            let echoed = Set(updated.timeline.filter { $0.direction == .human }.map(\.id))
+            accepted.removeAll { row in
+                row.employee != updated.employee?.id || row.acceptedID.map(echoed.contains) == true
+            }
             chat = updated
             dots.refresh(updated.employees.rows)
             if let outgoing, let employee = updated.employee,
                updated.timeline.contains(where: { outgoing.matches($0, employee: employee.id) }) {
                 holdNext(after: outgoing, thread: outgoing.thread)
             }
+            if action == .start || action == .poll {
+                rosterRead = epoch == sidebarEpoch ? started : nil
+            }
             chatError = nil
         } catch {
             guard readID == id else { return }
+            rosterRead = nil
             let failure = error as? ChatError ?? .unavailable
             if failure == .expired {
                 clear()
                 message = failure.description
             } else {
                 stopTyping()
-                if action != .poll || failure != .unavailable { chat = nil; dots = ReplyDots() }
+                if action != .poll || failure != .unavailable {
+                    chat = nil
+                    accepted.removeAll()
+                    dots = ReplyDots()
+                }
                 chatError = failure
             }
         }
     }
 
+    /// Forgets the session here first, then asks the server to end it. The second part is
+    /// best effort: an unreachable server ends it after 30 days unused, or at logout-all.
     public func disconnect() {
-        guard !busy else { return }
-        clear()
+        guard !busy, let cookie else { return }
+        var request = URLRequest(url: URL(string: origin + "/api/v1/disconnect")!)
+        request.httpMethod = "POST"
+        request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        request.setValue(origin, forHTTPHeaderField: "Origin")
+        request.httpBody = Data()
+        if !clear() {
+            message = "Disconnected, but Desk couldn’t remove its saved connection. Delete “Synthetics Desk connection” in Keychain Access."
+        }
+        ending = Task { [send] in _ = try? await send(request) }
     }
+    @ObservationIgnored private(set) var ending: Task<Void, Never>?
 
-    private func clear() {
+    /// Every caller has learned that this session is over, so the saved copy goes too.
+    /// False when that copy couldn't be removed.
+    @discardableResult private func clear() -> Bool {
+        var removed = true
+        do { try store?.remove() } catch { removed = false }
         delivered.removeAll()
         displaying.removeAll()
         idle?.cancel()
@@ -425,7 +543,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         pulse = TypingPulse()
         sideRequestExpired = false
         recovery = nil
-        approvalURL = nil
+        approvalItem = nil
         pinReadID = nil
         pinsUnavailable = false
         pinBoard = PinBoard()
@@ -433,17 +551,21 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         dots = ReplyDots()
         files.removeAll()
         drafts.removeAll()
+        accepted.removeAll()
         queued.removeAll()
         batchTarget = nil
         outgoing = nil
         editor = nil
         result = nil
         cookie = nil
+        rosterRead = nil
+        inboxRead = nil
         inbox = nil
         message = nil
         readID = nil
         chat = nil
         chatError = nil
+        return removed
     }
 }
 
@@ -464,13 +586,14 @@ extension DeskSession {
     private func holdNext(after sent: ChatSubmission, thread: String?) {
         outgoing = nil
         guard !queued.isEmpty else { return }
-        outgoing = dequeue(employee: sent.employee, thread: thread)
+        outgoing = dequeue(thread: thread)
         outgoing?.state = .held
     }
 
-    private func dequeue(employee: String, thread: String?) -> ChatSubmission {
-        let item = queued.removeFirst()
-        return ChatSubmission(employee: employee, thread: thread, text: item.text, file: item.file)
+    private func dequeue(thread: String?) -> ChatSubmission {
+        var item = queued.removeFirst()
+        item.thread = thread
+        return item
     }
 
     public func retryChat() async {
@@ -571,14 +694,14 @@ extension DeskSession {
     }
 
     public func edit(_ text: String, at target: Destination) {
-        guard target == destination else { return }
+        guard editor == nil, target == destination else { return }
         guard !text.utf8.elementsEqual(draft(at: target).utf8) else { return }
         drafts[target] = text.isEmpty ? nil : text
         guard !text.isEmpty, chatError == nil else { stopTyping(); return }
         if pulse.edit(at: .now) { enqueueTyping(true, target) }
         idle?.cancel()
-        idle = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+        idle = Task { [weak self, sleepForIdle] in
+            do { try await sleepForIdle(.seconds(3)) } catch { return }
             guard !Task.isCancelled, let self, self.destination == target,
                   self.pulse.stopIfIdle(at: .now) else { return }
             self.enqueueTyping(false, target)
@@ -611,7 +734,7 @@ extension DeskSession {
         stopTyping()
         drafts[target] = nil
         if busy {
-            queued.append((text, file))
+            queued.append(ChatSubmission(employee: target.employee, thread: nil, text: text, file: file))
             return
         }
         await drain(ChatSubmission(employee: target.employee, thread: nil, text: text, file: file))
@@ -635,14 +758,15 @@ extension DeskSession {
         var next = first
         while true {
             await transmit(next, retry: next.state == .unconfirmed)
-            guard case .accepted(let thread, _) = outgoing?.state else {
+            guard case .accepted(let thread, let id) = outgoing?.state else {
                 if paired { await readChat(.poll) }
                 return
             }
+            accepted.append(LocalBubble(next, acceptedID: id))
             outgoing = nil
             if queued.isEmpty { await readChat(.poll) }
             guard paired, !queued.isEmpty else { return }
-            next = dequeue(employee: first.employee, thread: thread)
+            next = dequeue(thread: thread)
         }
     }
 }

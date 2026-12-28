@@ -31,7 +31,7 @@ struct DeskApp: App {
 }
 
 private struct DeskView: View {
-    @State private var desk = DeskSession()
+    @State private var desk = DeskSession(store: KeychainStore())
     @State private var port = "8766"
     @FocusState private var enteringCode: Bool
     @State private var code = ""
@@ -104,12 +104,13 @@ private struct DeskView: View {
                 if desk.busy { ProgressView().controlSize(.small) }
             }
             .disabled(desk.busy)
-            .padding()
+            .padding(.horizontal, 16).padding(.vertical, 8)
+            .background(.bar)
             Divider()
             if let message = desk.message, sample == nil {
                 HStack {
                     Text(message).foregroundStyle(.secondary)
-                    if let url = desk.approvalURL {
+                    if message == Reply.approvalRequired.description, let url = desk.approvalURL {
                         Link("Review in browser", destination: url)
                     }
                 }.padding(6)
@@ -141,9 +142,12 @@ private struct DeskView: View {
                     } else {
                         if let sent = desk.outgoing { SubmissionView(desk: desk, sent: sent) }
                         ContentUnavailableView {
-                            Label(desk.chatError?.description ?? "Opening chat…", systemImage: "bubble.left")
+                            Label(desk.unreachable ? "Waiting for your desk on this Mac…"
+                                      : desk.chatError?.description ?? "Opening chat…", systemImage: "bubble.left")
                         } description: {
-                            Text("Choose Refresh to reload chat or Admin to check your inbox.")
+                            Text(desk.unreachable
+                                 ? "You’re still connected. Chat opens when the desk service answers; you won’t need a new code."
+                                 : "Choose Refresh to reload chat or Admin to check your inbox.")
                         }
                     }
                 }.task(id: phase) {
@@ -158,7 +162,7 @@ private struct DeskView: View {
                         do { try await Task.sleep(for: .seconds(2)) } catch { return }
                         // Stop scheduling on blur, but let an in-flight request
                         // finish: URL cancellation would look like a read failure.
-                        await Task { await desk.chatRead(.poll) }.value
+                        await Task { await desk.pollChat() }.value
                     }
                 }
             } else if let title = desk.placeholder {
@@ -169,12 +173,25 @@ private struct DeskView: View {
                         Text(inbox.freshness())
                         Text("Team summary unavailable")
                     } else if !desk.paired && !desk.busy {
-                        Text("Check the port matches your trusted Answer Desk on this Mac. Enter your one-time code within five minutes and press Return. One code connects all your employees.")
+                        Text("Check the port matches your trusted Answer Desk on this Mac. Enter your one-time code within five minutes and press Return. One code connects all your employees, and Desk stays connected after you quit.")
                     }
                 }
             } else if let inbox = desk.inbox {
                 InboxView(inbox: inbox, sample: nil, desk: desk)
             }
+        }
+        .task { await desk.resume() }
+        // A fresh presentation per editor, independent of the pin/list scroll
+        // position. Only explicit editor actions may discard an uncertain retry.
+        .sheet(item: .constant(desk.editor)) { editor in
+            LiveAnswer(desk: desk, editor: editor, suggestion: editor.suggestion)
+                .frame(width: 480)
+                .padding(20)
+                .disabled(desk.busy)
+                .interactiveDismissDisabled()
+        }
+        .onChange(of: phase == .active && section == .chat, initial: true) { _, active in
+            desk.setSidebarActive(active)
         }
         .onChange(of: section) { _, selected in
             if selected == .admin, desk.paired, desk.inbox == nil {
@@ -208,19 +225,32 @@ private struct InboxView: View {
         List {
             if sample == nil {
                 Section("Team") {
+                    if desk.pinsUnavailable {
+                        Label("Couldn’t refresh questions. Showing the last update.", systemImage: "exclamationmark.triangle")
+                    } else if inbox.questionsIncomplete {
+                        Label("Some questions are unavailable.", systemImage: "exclamationmark.triangle")
+                    }
                     if let rows = inbox.teamRows, !rows.isEmpty {
                         ForEach(rows) { row in
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(row.name).font(.headline)
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                    Text(row.name).font(.headline)
+                                    Spacer(minLength: 0)
+                                    Text(row.needsLabel(readFailed: desk.pinsUnavailable))
+                                        .font(.callout.weight(.medium))
+                                        .multilineTextAlignment(.trailing)
+                                        .padding(.horizontal, 8).padding(.vertical, 4)
+                                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+                                }
+                                .fixedSize(horizontal: false, vertical: true)
                                 Text(row.status)
-                                Text(row.usage()).foregroundStyle(.secondary)
+                                Text(row.usage()).font(.callout).foregroundStyle(.secondary)
                                     .help("Estimated subscription usage, not a bill.")
-                                Text("Needs you: \(row.questions.count)").fontWeight(.medium)
                                 ForEach(row.questions) { item in
                                     Divider()
-                                    LiveRow(item: item, desk: desk, suggestion: false)
+                                    LiveRow(item: item, desk: desk)
                                 }
-                            }.padding(.vertical, 5)
+                            }.padding(.vertical, 8)
                         }
                     } else {
                         Text("Team summary unavailable").foregroundStyle(.secondary)
@@ -234,7 +264,7 @@ private struct InboxView: View {
                             Text(sample.question.body)
                             AnswerField(question: sample.question)
                         } else {
-                            LiveRow(item: item, desk: desk, suggestion: false)
+                            LiveRow(item: item, desk: desk)
                         }
                     }
                 }
@@ -267,7 +297,7 @@ private struct InboxView: View {
                             Text(item.title)
                             SuggestionButtons()
                         } else {
-                            LiveRow(item: item, desk: desk, suggestion: true)
+                            LiveRow(item: item, desk: desk)
                         }
                     }
                 }
@@ -278,7 +308,7 @@ private struct InboxView: View {
             if sample == nil {
                 Text(inbox.freshness()).font(.callout).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal).padding(.vertical, 6)
+                    .padding(.horizontal).padding(.vertical, 8)
                     .background(.bar)
             }
         }
@@ -293,7 +323,7 @@ private struct WaitRows: View {
         WaitFilter(snapshot: snapshot, filter: $filter)
         let rows = snapshot.rows(filter)
         if rows.isEmpty {
-            Text("No matching waits").foregroundStyle(.secondary)
+            Text("No matching waits · Try another filter.").foregroundStyle(.secondary)
         }
         ForEach(rows) { item in
             Entry(item: item) {
@@ -313,16 +343,16 @@ private struct Entry<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(item.employee).fontWeight(.semibold)
                 if let project = item.ref.project {
-                    Text(project).foregroundStyle(.secondary)
+                    Text(project).font(.callout).foregroundStyle(.secondary)
                 }
             }
             content()
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 8)
     }
 }
 
@@ -362,18 +392,40 @@ private struct SuggestionButtons: View {
     }
 }
 
-private struct LiveRow: View {
+// Both Admin lists and Chat use the same snapshot. Reading it never
+// fetches answer credentials or changes the state of a pin.
+struct QuestionText: View {
+    let item: Item
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let text = item.body, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(verbatim: text).textSelection(.enabled)
+            } else {
+                Text(verbatim: item.title).textSelection(.enabled)
+                if !item.canAnswer {
+                    Text("Preview only").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if !item.canAnswer {
+                Text(verbatim: "Reply in Chat with " + item.employee + ". This won’t close the question. Use the web desk for approvals.")
+                    .font(.callout)
+            }
+        }
+        .lineLimit(nil)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+struct LiveRow: View {
     let item: Item
     let desk: DeskSession
-    let suggestion: Bool
 
     var body: some View {
         if let editor = desk.editor, editor.itemID == item.id {
-            LiveAnswer(desk: desk, editor: editor, suggestion: suggestion)
-                .id(editor.id)
-                .disabled(desk.busy)
+            Label("Reviewing question", systemImage: "text.bubble")
         } else {
-            Text(item.title)
+            QuestionText(item: item)
             if item.canAnswer {
                 Button("Review question") { Task { await desk.open(item) } }
                     .buttonStyle(.bordered)
@@ -390,16 +442,30 @@ struct LiveAnswer: View {
     @State private var draft = ""
 
     var body: some View {
-        Text(editor.question.body).textSelection(.enabled)
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Question from " + editor.employee).font(.headline).lineLimit(2)
+            ScrollView {
+                Text(editor.question.body)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+            }
+            .frame(height: 180)
+            Divider()
+            controls
+        }
+    }
+
+    @ViewBuilder private var controls: some View {
         if let result = desk.result {
             if case .received = result {
                 Label("Answer sent", systemImage: "checkmark.circle")
             }
-            Text(result.description).textSelection(.enabled)
+            Text(result.description).lineLimit(3).textSelection(.enabled)
             if case .unconfirmed(let bytes) = result {
                 if let payload = try? JSONDecoder().decode([String: String].self, from: bytes),
                    let answer = payload["answer"] {
-                    Text(answer).textSelection(.enabled)
+                    ScrollView { Text(answer).textSelection(.enabled) }.frame(height: 60)
                 }
                 HStack {
                     Button("Retry identical answer") { Task { await desk.retry(editor) } }

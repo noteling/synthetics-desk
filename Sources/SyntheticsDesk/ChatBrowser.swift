@@ -19,10 +19,14 @@ struct ChatBrowser: View {
 
     private func browser(maximum: CGFloat) -> some View {
         HStack(spacing: 0) {
-            EmployeeSidebar(people: chat.employees.rows, sample: desk == nil, selected: chat.employee?.id,
-                            more: chat.employees.older != nil, fresh: desk?.chatError == nil,
-                            unread: desk?.unread ?? [], pins: { desk?.pins(for: $0).count ?? 0 }, navigate: navigate)
-                .disabled(navigationLocked)
+            // Expire even if both network tasks are suspended.
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                EmployeeSidebar(people: chat.employees.rows, sample: desk == nil, selected: chat.employee?.id,
+                                more: chat.employees.older != nil,
+                                inbox: phase == .active ? desk?.sidebarInbox() : nil,
+                                unread: desk?.unread ?? [], pins: { desk?.pins(for: $0).count ?? 0 }, navigate: navigate)
+            }
+            .disabled(navigationLocked)
             Divider()
             VStack(spacing: 0) {
                 if let person = chat.employee {
@@ -42,10 +46,10 @@ struct ChatBrowser: View {
                 }
                 Divider()
                 if let desk {
-                    if let sent = desk.outgoing {
+                    if let sent = desk.outgoing, sent.state != .pending || sent.employee != chat.employee?.id {
                         SubmissionView(desk: desk, sent: sent)
                     }
-                    if let target = desk.destination {
+                    if desk.editor == nil, let target = desk.destination {
                         AttachmentComposer(desk: desk, target: target, maximum: maximum)
                             .id(target)
                     }
@@ -63,12 +67,12 @@ struct ChatBrowser: View {
     private func header(_ person: ChatEmployee) -> some View {
         HStack {
             VStack(alignment: .leading) {
-                Text(person.name).font(.headline)
+                Text(person.name).font(.title3.weight(.semibold))
                 Text(person.route == .configured ? "Route configured" : "Route unavailable")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-        }.padding()
+        }.padding(.horizontal, 16).padding(.vertical, 8)
     }
 
     private func transcript(_ person: ChatEmployee) -> some View {
@@ -78,13 +82,23 @@ struct ChatBrowser: View {
     }
 
     private func messages(_ person: ChatEmployee, height: CGFloat) -> some View {
+        let local = desk?.localBubbles(for: person.id) ?? []
+        return ScrollViewReader { reader in
+            timeline(person, height: height, local: local)
+                .onChange(of: local.last?.id) { _, latest in
+                    if let latest { reader.scrollTo(latest, anchor: .bottom) }
+                }
+        }
+    }
+
+    private func timeline(_ person: ChatEmployee, height: CGFloat, local: [LocalBubble]) -> some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 6) {
+            LazyVStack(alignment: .leading, spacing: 8) {
                 if chat.history?.older != nil {
                     Button("Show older") { navigate(.moreHistory) }
                 }
-                if chat.timeline.isEmpty {
-                    Text("No messages yet")
+                if chat.timeline.isEmpty && local.isEmpty {
+                    Text(desk == nil ? "No messages in this sample" : "No messages yet · Write below to start the conversation.")
                         .foregroundStyle(.secondary)
                 }
                 let rows = chat.timeline
@@ -104,7 +118,19 @@ struct ChatBrowser: View {
                                    }
                                })
                 }
-            }.padding()
+                ForEach(local) { row in
+                    VStack(alignment: .trailing, spacing: 4) {
+                        VStack(alignment: .leading) {
+                            if !row.text.isEmpty { MessageBody(text: row.text) }
+                            if let file = row.filename { Label(file, systemImage: "paperclip").lineLimit(1) }
+                        }
+                        .messageSurface(outgoing: true)
+                        Text(row.status).font(.caption).foregroundStyle(.secondary)
+                    }
+                    .padding(.leading, 36)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                }
+            }.padding(16)
         }
         .coordinateSpace(name: "timeline")
         .defaultScrollAnchor(.bottom)
@@ -160,39 +186,49 @@ private struct QuestionShelf: View {
         let pins = desk.pins(for: employee)
         if desk.pinsUnavailable {
             Text("Inbox unavailable · Questions may be out of date").font(.caption)
+        } else if let warning = desk.inbox?.shelfWarning(for: employee) {
+            Label(warning, systemImage: "exclamationmark.triangle").font(.caption)
         }
-        if !pins.isEmpty || desk.editor != nil {
+        if !pins.isEmpty {
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
-                    Label("Needs you", systemImage: "pin.fill").font(.headline)
-                    if let editor = desk.editor {
-                        LiveAnswer(desk: desk, editor: editor, suggestion: false)
-                            .id(editor.id).disabled(desk.busy)
+                    Label {
+                        Text("Needs you").font(.headline)
+                    } icon: {
+                        Image(systemName: "pin.fill").foregroundStyle(Color.accentColor)
+                    }
+                    if desk.editor != nil {
+                        Text("Reviewing question…")
                     } else {
                         ForEach(pins) { pin in
                             HStack {
                                 if let item = pin.item {
                                     VStack(alignment: .leading) {
-                                        Text(item.title).textSelection(.enabled)
+                                        QuestionText(item: item)
                                         if let project = item.ref.project {
                                             Text(project).font(.caption)
                                         }
                                     }
                                     Spacer()
-                                    Button("Review question") { Task { await desk.openPin(item) } }
-                                        .buttonStyle(.borderedProminent)
-                                        .disabled(desk.busy || desk.recovery != nil)
+                                    if item.canAnswer {
+                                        Button("Review question") { Task { await desk.openPin(item) } }
+                                            .buttonStyle(.borderedProminent)
+                                            .disabled(desk.busy || desk.recovery != nil)
+                                    }
                                 } else {
                                     Text("Question unavailable · Status unknown")
                                 }
                             }
                         }
-                        Text("Chat messages don’t answer these questions.").font(.caption)
+                        if pins.contains(where: { $0.item?.canAnswer == true }) {
+                            Text("To answer, choose Review question rather than sending a chat message.").font(.caption)
+                        }
                     }
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16).padding(.vertical, 8)
             }
-            .frame(height: desk.editor == nil ? 108 : 166)
-            .background(.orange.opacity(0.13))
+            .frame(height: 108)
+            .background(Color(nsColor: .controlBackgroundColor))
             Divider()
         }
     }

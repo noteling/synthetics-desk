@@ -36,7 +36,7 @@ struct PinBoard {
         var indices = Dictionary(uniqueKeysWithValues: rows.indices.map { (rows[$0].id, $0) })
         for row in inbox.needs_you {
             let key = QuestionPin.ID(row)
-            guard row.canAnswer, targets[key]?.count == 1, !accepted.contains(key),
+            guard row.validQuestionTarget, targets[key]?.count == 1, !accepted.contains(key),
                   let employee = linkedEmployee(row) else { continue }
             let pin = QuestionPin(id: key, employee: employee, item: row)
             if let index = indices[key] {

@@ -83,7 +83,11 @@ does not answer a tracked question.
 Show pending immediately. On POST network error, 5xx or malformed success
 show unconfirmed. Retry only by explicit action, same UUID and payload,
 with fresh authorization. A later refusal cannot disprove an earlier write.
-Never replay across pairings. Clear a validated acceptance immediately.
+Never replay across pairings. Clear retry authority immediately on validated acceptance.
+Show pending and queued bubbles inline, scrolling to a new local send. Keep
+a display-only accepted preview (text and filename, not file bytes) until
+a matching human message ID arrives, the conversation changes, or chat
+is cleared. Do not interpret a missing echo as permission to retry.
 Serialize queued sends, using the returned thread for followers in the same
 batch. Pause on failure; an identical retry accepted by the server
 resumes the queue. Dismiss or history reconciliation leaves the next send

@@ -17,6 +17,7 @@ import Testing
     var metadata = #"{"handle":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"a.txt","mime":"text/plain","size":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}"#
     var status = 200
     var postStatus = 200
+    var receiptIDs = [String]()
     var duringSend: (() async -> Void)?
     var posts = [[String: Any]]()
     var change = false
@@ -65,8 +66,9 @@ import Testing
             }
             return reply(request.httpMethod == "GET" ? 200 : postStatus, Data((request.httpMethod == "GET"
                 ? #"{"nonce":"n","token":"t"}"#
-                : #"{"thread":"slack7","id":"a","receipt":"accepted"}"#).utf8))
+                : #"{"thread":"slack7","id":"\#(receiptIDs.isEmpty ? "a" : receiptIDs.removeFirst())","receipt":"accepted"}"#).utf8))
         case "/pair": return reply(303, Data())
+        case "/api/v1/disconnect": return reply(200, Data())
         case "/api/v1/inbox": return reply(200, Data(#"{"needs_you":[],"worth_noticing":[],"blockers":[],"you_could":[]}"#.utf8))
         default:
             #expect(url.host == "127.0.0.1" && url.port == 9898)
@@ -93,6 +95,65 @@ import Testing
             return reply(code == -1 ? 200 : code, page)
         }
     }
+}
+
+@MainActor @Test func sidebarFreshness() async {
+    let server = Backend(), desk = server.desk
+    desk.setSidebarActive(true)
+    await desk.pair("test", port: "9898")
+    await desk.chatRead(.start)
+    #expect(desk.sidebarInbox() != nil)
+    #expect(desk.sidebarInbox(at: .now + .seconds(7)) == nil)
+    desk.setSidebarActive(false)
+    #expect(desk.sidebarInbox() == nil)
+    await desk.pollPins()
+    await desk.chatRead(.poll)
+    desk.setSidebarActive(true)
+    #expect(desk.sidebarInbox() == nil)
+    await desk.pollPins()
+    await desk.chatRead(.employee("ash"))
+    #expect(desk.sidebarInbox() == nil)
+    await desk.chatRead(.poll)
+    #expect(desk.sidebarInbox() != nil)
+    server.status = 503
+    await desk.chatRead(.poll)
+    server.status = 200
+    await desk.chatRead(.employee("fern"))
+    #expect(desk.chatError == nil)
+    #expect(desk.sidebarInbox() == nil)
+    await desk.chatRead(.poll)
+    #expect(desk.sidebarInbox() != nil)
+    server.interrupt = {
+        desk.setSidebarActive(false)
+        desk.setSidebarActive(true)
+        await desk.pollPins()
+    }
+    await desk.chatRead(.poll)
+    #expect(desk.sidebarInbox() == nil)
+    await desk.chatRead(.poll)
+    #expect(desk.sidebarInbox() != nil)
+    desk.setSidebarActive(false)
+    desk.setSidebarActive(true)
+    await desk.chatRead(.poll)
+    #expect(desk.sidebarInbox() == nil)
+    await desk.pollPins()
+    #expect(desk.sidebarInbox() != nil)
+}
+
+@MainActor @Test func sidebarSlowReads() async {
+    let server = Backend(), desk = server.desk
+    var now = ContinuousClock.now
+    desk.sidebarTime = { now }
+    desk.setSidebarActive(true)
+    await desk.pair("test", port: "9898")
+    now += .seconds(16)
+    await desk.chatRead(.start)
+    #expect(desk.sidebarInbox(at: now) == nil)
+    await desk.pollPins()
+    #expect(desk.sidebarInbox(at: now) != nil)
+    server.interrupt = { now += .seconds(6) }
+    await desk.chatRead(.poll)
+    #expect(desk.sidebarInbox(at: now) == nil)
 }
 
 @MainActor @Test func livePages() async throws {
@@ -533,12 +594,36 @@ import Testing
     #expect(desk.destination == nil)
 }
 
+// A stop can queue behind a nonce request. Allow the three-second signal
+// deadline plus scheduling slack, but finish as soon as the POST arrives.
+@MainActor private func waitForSignals(_ count: Int, from server: Backend) async throws {
+    let limit = ContinuousClock.now + .seconds(4)
+    while server.signals.count < count && ContinuousClock.now < limit {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    try #require(server.signals.count == count)
+}
+
 @MainActor @Test func typingIdleStop() async throws {
-    let server = Backend(), desk = server.desk
+    let server = Backend()
+    let gate = AsyncStream<Void>.makeStream()
+    defer { gate.continuation.finish() }
+    var requested: Duration?
+    let desk = DeskSession(sleepForIdle: { duration in
+        requested = duration
+        for await _ in gate.stream { break }
+    }, send: server.handle)
     await desk.openChat("sample", port: "9898")
     desk.edit("a", at: try #require(desk.destination))
+    // Keep the real pulse clock. Release the sleeper only once the edit is
+    // three seconds old, independent of when its queued task actually ran.
     try await Task.sleep(for: .seconds(3))
-    #expect(await eventually { server.signals.count >= 4 })
+    try await waitForSignals(2, from: server)
+    #expect(server.signals.last?.httpBody == Data(#"{"typing":true}"#.utf8))
+    gate.continuation.yield(())
+    try await waitForSignals(4, from: server)
+    #expect(requested == .seconds(3))
+    #expect(server.signals.map(\.httpMethod) == ["GET","POST","GET","POST"])
     #expect(server.signals.last?.httpBody == Data(#"{"typing":false}"#.utf8))
 }
 
@@ -548,7 +633,7 @@ import Testing
     let target = try #require(desk.destination)
     server.onAuth = { desk.edit("", at: target) }
     desk.edit("draft", at: target)
-    #expect(await eventually { server.signals.count >= 3 })
+    try await waitForSignals(3, from: server)
     #expect(server.signals.map(\.httpMethod) == ["GET","GET","POST"])
     #expect(server.signals.last?.httpBody == Data(#"{"typing":false}"#.utf8))
 }
@@ -823,4 +908,39 @@ import Testing
     desk.attach(try DraftFile(name: "a.txt", bytes: Data("abc".utf8)), at: target)
     await desk.compose(target)
     #expect(server.posts.isEmpty)
+}
+
+// On the old path the only local copy visible to Chat was outgoing.
+@MainActor @Test func continuousSend() async throws {
+    let server = Backend(), desk = server.desk
+    await desk.openChat("test", port: "9898")
+    let target = try #require(desk.destination)
+    server.receiptIDs = ["c", "a", "later"]
+    func check(_ texts: [String]) {
+        #expect(desk.chat?.timeline.map(\.id) == ["b"])
+        #expect(desk.localBubbles(for: "fern").map(\.text) == texts)
+    }
+    server.duringSend = {
+        check(["first"])
+        desk.edit("second", at: target)
+        await desk.compose(target)
+        check(["first", "second"])
+    }
+    server.interrupt = {
+        check(["first", "second"])
+        #expect(desk.localBubbles(for: "ash").isEmpty)
+    }
+    desk.edit("first", at: target)
+    await desk.compose(target)
+    check(["first", "second"]) // first poll lacks echo
+    await desk.chatRead(.moreHistory) // fixture contains accepted human IDs c and a
+    #expect(desk.localBubbles(for: "fern").isEmpty)
+    #expect(desk.chat?.timeline.map(\.id) == ["c", "a", "b"])
+
+    desk.edit("third", at: target)
+    await desk.compose(target)
+    #expect(desk.localBubbles(for: "fern").map(\.text) == ["third"])
+    desk.disconnect()
+    await desk.openChat("new", port: "9898")
+    #expect(desk.localBubbles(for: "fern").isEmpty)
 }

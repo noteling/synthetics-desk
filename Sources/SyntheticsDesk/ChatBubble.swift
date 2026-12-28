@@ -1,6 +1,15 @@
 import DeskCore
 import SwiftUI
 
+// Local sends and history use identical chrome through acknowledgement.
+extension View {
+    func messageSurface(outgoing: Bool) -> some View {
+        padding(.horizontal, 16).padding(.vertical, 8)
+            .background(outgoing ? Color.accentColor.opacity(0.24) : Color.secondary.opacity(0.11),
+                        in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
+
 struct ChatBubble: View {
     let desk: DeskSession?
     let message: ChatMessage
@@ -19,19 +28,19 @@ struct ChatBubble: View {
         let turn = message.direction.turn(after: previous)
         VStack(spacing: 0) {
             if turn.divider {
-                Divider().padding(.vertical, 10)
+                Divider().padding(.vertical, 8)
             }
             HStack(spacing: 0) {
                 if turn.right { Spacer(minLength: 36) }
-                VStack(alignment: turn.right ? .trailing : .leading, spacing: 5) {
+                VStack(alignment: turn.right ? .trailing : .leading, spacing: 4) {
                     if turn.header {
                         HStack(alignment: .firstTextBaseline) {
-                            Text(turn.right ? "You" : name).font(.headline)
-                            Text(message.time).font(.caption).foregroundStyle(.secondary)
+                            Text(turn.right ? "You" : name).font(.callout.weight(.semibold))
+                            Text(message.time).font(.caption2).foregroundStyle(.secondary)
                         }
                     }
                     if newReply {
-                        Text("New reply").font(.caption).foregroundStyle(.secondary)
+                        Text("New reply").font(.caption2).foregroundStyle(.secondary)
                             .padding(.horizontal, 6).background(.quaternary, in: Capsule())
                     }
                     VStack(alignment: .leading) {
@@ -57,12 +66,10 @@ struct ChatBubble: View {
                                 }
                             }
                         }
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                        .background(turn.right ? Color.accentColor.opacity(0.15) : Color.secondary.opacity(0.12),
-                                    in: RoundedRectangle(cornerRadius: 12))
+                        .messageSurface(outgoing: turn.right)
                     if message.receipt.visible(from: message.direction, next: next) {
                         Text("\(message.channel) · \(message.receipt.rawValue)")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.caption2).foregroundStyle(.secondary)
                             .help(message.time)
                     }
                     switch message.kind {

@@ -73,3 +73,49 @@ private func snapshot(_ team: String) throws -> Inbox {
     #expect(try label("bad") == "Update time unavailable")
     #expect(try snapshot("null").freshness(in: eastern) == "Update time unavailable")
 }
+
+@Test func adminQuestionRead() throws {
+    let inbox = try snapshot(#"""
+    [{"employee_id":"a","employee":"Alex","state":"waiting","questions_state":"refused"},
+     {"employee_id":"b","employee":"Alex","state":"waiting","questions_state":"ok","needs_count":1},
+     {"employee_id":"c","employee":"Cam","state":"waiting","questions_state":"ok","needs_count":0},
+     {"employee_id":"d","employee":"Dev","state":"unknown","questions_state":"not_shared"},
+     {"employee_id":"e","employee":"Eli","state":"unknown","questions_state":"error"},
+     {"employee_id":"f","employee":"Fox","state":"unknown"},
+     {"employee_id":"g","employee":"Gus","state":"unknown","questions_state":"ok","needs_count":2},
+     {"employee_id":"h","employee":"Hal","state":"unknown","questions_state":"ok"},
+     {"employee_id":"i","employee":"Ian","state":"unknown","questions_state":"future","needs_count":0}]
+    """#)
+    let rows = try #require(inbox.teamRows)
+    #expect(rows.map { $0.needsLabel(readFailed: false) } == [
+        "Couldn’t read Alex’s questions · Access refused", "Needs you: 1", "Needs you: 0",
+        "Dev’s questions aren’t shared", "Couldn’t read Eli’s questions",
+        "Question count unavailable", "Question count unavailable",
+        "Question count unavailable", "Question count unavailable"])
+    #expect(rows[2].needsLabel(readFailed: true) == "Couldn’t read Cam’s questions")
+    #expect(rows[1].questions.map(\.title) == ["Ship?"])
+    #expect(inbox.remainingNeeds.map(\.title) == ["When?"])
+}
+
+@Test func selectedShelfWarning() throws {
+    func read(_ team: String, marker: String = #""questions_incomplete":true,"#) throws -> Inbox {
+        let body = """
+        {\(marker)"needs_you":[],"worth_noticing":[],"blockers":[],"you_could":[],"team":\(team)}
+        """
+        return try JSONDecoder().decode(Inbox.self, from: Data(body.utf8)).validated()
+    }
+    let inbox = try read(#"""
+    [{"employee_id":"a","employee":"Alex","state":"waiting","questions_state":"refused"},
+     {"employee_id":"b","employee":"Alex","state":"waiting","questions_state":"ok","needs_count":0},
+     {"employee_id":"c","employee":"Cam","state":"waiting","questions_state":"error"},
+     {"employee_id":"d","employee":"Dev","state":"waiting","questions_state":"not_shared"},
+     {"employee_id":"e","employee":"Eli","state":"waiting","questions_state":"partial"}]
+    """#)
+    #expect(inbox.shelfWarning(for: "a") == "Couldn’t read Alex’s questions · Access refused")
+    #expect(inbox.shelfWarning(for: "b") == nil)
+    #expect(inbox.shelfWarning(for: "c") == "Couldn’t read Cam’s questions")
+    #expect(inbox.shelfWarning(for: "d") == "Dev’s questions aren’t shared")
+    #expect(inbox.shelfWarning(for: "e") == "Questions may be incomplete")
+    #expect(inbox.shelfWarning(for: "missing") == "Questions may be incomplete")
+    #expect(try read("null", marker: "").shelfWarning(for: "a") == nil)
+}

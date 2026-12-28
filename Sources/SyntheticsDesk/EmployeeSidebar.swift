@@ -7,11 +7,13 @@ struct EmployeeSidebar: View {
     @AppStorage("directMessageOrder.v1") private var saved = Data()
     @State private var sampleOrder = Data()
     let selected: String?
-    let more, fresh: Bool
+    let more: Bool
+    let inbox: Inbox?
     let unread: Set<String>
     let pins: (String) -> Int
     let navigate: (ChatRead) -> Void
 
+    @State private var showKey = false
     @State private var query = ""
     @FocusState private var searching: Bool
 
@@ -22,6 +24,7 @@ struct EmployeeSidebar: View {
     }
 
     var body: some View {
+        let lights = SidebarLights(inbox)
         let preference = sample ? $sampleOrder : $saved
         let order = DMOrder(people, saved: preference.wrappedValue)
         let directory = EmployeeDirectory(order.people, query: query, more: more, unread: unread)
@@ -36,11 +39,15 @@ struct EmployeeSidebar: View {
                     .keyboardShortcut("k", modifiers: .command)
                     .help("Find employee by name")
                     .accessibilityLabel("Find employee")
-            }.padding(10)
+            }.padding(.horizontal, 16).padding(.vertical, 8)
             List(selection: Binding(get: { selected }, set: { if let id = $0 { choose(id) } })) {
-                Section("Direct messages") {
+                Section {
                     ForEach(directory.rows) { row in
                         HStack {
+                            let light = lights.light(for: row.person, at: .now)
+                            StatusLight(state: light.state)
+                                .accessibilityLabel(light.label)
+                                .help(light.label)
                             VStack(alignment: .leading) {
                                 Text(row.person.name).fontWeight(row.unread ? .bold : .regular)
                                 if let detail = row.detail {
@@ -48,25 +55,43 @@ struct EmployeeSidebar: View {
                                 }
                             }
                             Spacer()
-                            if fresh, let activity = row.person.typing(at: .now) {
-                                Circle().fill(.green).frame(width: 7, height: 7)
-                                    .accessibilityLabel(activity).help(activity)
-                            }
                             if row.unread {
-                                Circle().fill(.blue).frame(width: 9, height: 9)
+                                Circle().fill(Color.accentColor).frame(width: 9, height: 9)
                                     .accessibilityLabel("Unread replies").help("Unread replies")
                             }
-                        }.badge(pins(row.id)).tag(row.id)
+                        }.padding(.vertical, 4).badge(pins(row.id)).tag(row.id)
                         .moveDisabled(!query.isEmpty)
                     }
                     .onMove { offsets, destination in
                         preference.wrappedValue = order.moving(offsets, to: destination)
                     }
                     if directory.rows.isEmpty {
-                        Text(more ? "No matches loaded" : "No matches").foregroundStyle(.secondary)
+                        Text(more ? "No matches loaded" : "No matches · Try a shorter name.")
+                            .foregroundStyle(.secondary)
                     }
                     if more {
                         Button("More employees") { navigate(.moreEmployees) }
+                    }
+                } header: {
+                    HStack {
+                        Text("Direct messages").font(.subheadline.weight(.semibold))
+                        Button { showKey.toggle() } label: {
+                            Image(systemName: "questionmark.circle")
+                        }
+                        .buttonStyle(.plain)
+                        .help("Employee status key")
+                        .accessibilityLabel("Employee status key")
+                        .popover(isPresented: $showKey) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                ForEach(EmployeeLight.State.legend, id: \.self) { state in
+                                    HStack {
+                                        StatusLight(state: state).accessibilityHidden(true)
+                                        Text(state.rawValue)
+                                    }
+                                }
+                                Text("?  Status unavailable").font(.caption)
+                            }.font(.body).foregroundStyle(.primary).padding(16)
+                        }
                     }
                 }
             }.listStyle(.sidebar)
@@ -74,5 +99,27 @@ struct EmployeeSidebar: View {
                 if preference.wrappedValue != order.data { preference.wrappedValue = order.data }
             }
         }.frame(width: 220)
+    }
+}
+
+private struct StatusLight: View {
+    let state: EmployeeLight.State
+
+    private var mark: (symbol: String, color: Color) {
+        switch state {
+        case .needs: ("exclamationmark.circle.fill", .red)
+        case .off: ("minus.circle.fill", .gray)
+        case .impaired: ("exclamationmark.triangle.fill", .orange)
+        case .busy: ("clock.fill", .yellow)
+        case .free: ("checkmark.circle.fill", .green)
+        case .unavailable: ("questionmark", .secondary)
+        }
+    }
+
+    var body: some View {
+        Image(systemName: mark.symbol)
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(mark.color)
+            .frame(width: 16)
     }
 }

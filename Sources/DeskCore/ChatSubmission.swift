@@ -9,7 +9,7 @@ public struct ChatSubmission: Identifiable {
     public let id = UUID()
     let uploadID = UUID()
     public let employee: String
-    public let thread: String?
+    public internal(set) var thread: String?
     public let text: String
     public internal(set) var file: DraftFile? = nil
     public internal(set) var uploadRefusal: String?
@@ -42,5 +42,24 @@ public struct ChatSubmission: Identifiable {
               row.receipt == "accepted", valid(row.id), valid(row.thread),
               thread == nil || thread == row.thread else { return .unconfirmed }
         return .accepted(thread: row.thread, id: row.id)
+    }
+}
+
+// Presentation only. Never retain upload bytes, handles or retry authority here.
+public struct LocalBubble: Identifiable {
+    public let id: UUID
+    public let text: String
+    public let filename: String?
+    public let status: String
+    let employee: String
+    let acceptedID: String?
+
+    init(_ item: ChatSubmission, acceptedID: String? = nil, queued: Bool = false) {
+        id = item.id
+        text = item.text
+        filename = item.file?.name
+        employee = item.employee
+        self.acceptedID = acceptedID
+        status = acceptedID != nil ? "Stored · waiting for history" : queued ? "Queued" : "Sending…"
     }
 }
