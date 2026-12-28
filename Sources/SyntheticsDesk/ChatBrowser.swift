@@ -223,17 +223,23 @@ struct ChatBrowser: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
+            .id("messages")
             .background(GeometryReader { content in
                 let frame = content.frame(in: .named("timeline"))
-                // Changes only which rows come next, never the ones on screen, so it can't set off another layout.
+                // Scrolls at most once for each new size, and scrolling changes no size, so this can't go round in circles.
                 Color.clear.onChange(of: ChatPlace(top: frame.minY, height: frame.height, room: height)) { old, new in
                     if new.atEnd {
                         guard readingBack != nil else { return }
                         readingBack = nil
                         if atLatest { window.latest() }
-                    } else if readingBack != person.id, new.leftEnd(from: old) {
-                        readingBack = person.id
-                        window.hold(in: ids)
+                    } else if readingBack != person.id {
+                        if new.leftEnd(from: old) {
+                            readingBack = person.id
+                            window.hold(in: ids)
+                        } else if atLatest, new.resized(from: old) {
+                            // Less room or longer lines pushed the end out of view. The anchor below doesn't bring it back.
+                            Task { if readingBack != person.id { reader.scrollTo("messages", anchor: .bottom) } }
+                        }
                     }
                 }
             })

@@ -57,6 +57,8 @@ public struct ChatPlace: Equatable {
     /// He moved up, away from the end. A tall reply or a new window size also leaves the end for a moment,
     /// but changes the height or the room, and that is not him: the chat must keep following.
     public func leftEnd(from old: ChatPlace) -> Bool {
-        !atEnd && top > old.top && height == old.height && room == old.room
+        !atEnd && top > old.top && !resized(from: old)
     }
+
+    public func resized(from old: ChatPlace) -> Bool { height != old.height || room != old.room }
 }

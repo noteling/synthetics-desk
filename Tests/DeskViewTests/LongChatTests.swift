@@ -290,6 +290,11 @@ private let tall = String(repeating: "A line of a long answer.\n\n", count: 60) 
         #expect(abs(now - place) < 2)
         #expect(try stage.picture() == before)
     }
+    // Less room for the chat, as when a card or a longer draft appears, isn't a reason to move him either.
+    stage.window.setContentSize(NSSize(width: 1000, height: 500))
+    try await stage.settle()
+    let now = try stage.place()
+    #expect(abs(now - place) < 2)
 }
 
 /// At the end, new replies must stay in view, however tall, and so must the end when the window changes.
@@ -304,7 +309,8 @@ private let tall = String(repeating: "A line of a long answer.\n\n", count: 60) 
         try await stage.arrive(round % 2 == 0 ? tall : nil)
         #expect(try stage.fromEnd() < 40, "round \(round)")
     }
-    for size in [NSSize(width: 760, height: 460), NSSize(width: 1400, height: 900)] {
+    for size in [NSSize(width: 1000, height: 460), NSSize(width: 760, height: 460), NSSize(width: 1400, height: 900),
+                 NSSize(width: 720, height: 700)] {
         stage.window.setContentSize(size)
         try await stage.settle()
         #expect(try stage.fromEnd() < 40, "size \(size)")
