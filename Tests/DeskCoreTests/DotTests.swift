@@ -26,6 +26,18 @@ private func roster(_ marker: String) throws -> [ChatEmployee] {
     #expect(dots.unread.isEmpty)
 }
 
+/// Old replies are already there at the first load after an update. Nothing about them is new.
+@Test func oldRepliesHaveNoDot() throws {
+    var dots = ReplyDots()
+    for _ in 1...2 { // first load, then a refresh
+        dots.refresh(try roster("\"old\""))
+        #expect(dots.unread.isEmpty)
+    }
+    dots.viewed("one", reply: "old", active: true, visible: true) // opening the chat
+    dots.refresh(try roster("\"old\""))
+    #expect(dots.unread.isEmpty)
+}
+
 @Test func foregroundExactReply() throws {
     var dots = ReplyDots()
     dots.refresh(try roster("\"old\""))
