@@ -46,6 +46,7 @@ struct ChatBrowser: View {
                 Divider()
                 if let person = chat.employee {
                     if let desk {
+                        FixBar(desk: desk, person: person).id(person.id)
                         QuestionShelf(desk: desk, person: person, maximum: maximum)
                             .id(person.id)
                     }

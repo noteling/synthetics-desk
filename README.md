@@ -58,7 +58,8 @@ The goal: one window that shows what your employees need from you, and lets you 
 - **Worth noticing**: finished goals, results and reports.
 - **Blockers**: work that is stuck, on whom, and since when.
 - **You could**: suggestions from your employees, with yes or no.
-- **Chat**: talk with each employee, with history.
+- **Chat**: talk with each employee, with history. When someone isn't running or has reached today's
+  limit, a button under their name fixes it after you confirm. It needs a service that offers this.
 
 Messages can come from any source. The app is one more channel under the Synthetics
 channel contract, so a team's own Slack, email or other connector keeps working
