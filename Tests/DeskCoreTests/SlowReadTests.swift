@@ -55,7 +55,7 @@ import Testing
             return method == "POST" ? #"{"thread":"t","id":"sent","receipt":"accepted"}"# : #"{"nonce":"n","token":"t"}"#
         }
         if path.hasSuffix("/timeline") {
-            let id = path.split(separator: "/").dropLast().last!
+            let id = String(path.split(separator: "/").dropLast().last!)
             return """
             {"path":"\(path)","rows":[{"id":"\(newest[id] ?? "m-" + id)","time":"now","text":"Hello from \(id)","channel":"Desk",
               "direction":"employee","kind":"message","receipt":"delivered"}]}
