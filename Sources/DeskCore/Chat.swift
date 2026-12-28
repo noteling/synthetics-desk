@@ -117,7 +117,12 @@ public struct ChatPage<Row: Identifiable & Decodable> where Row.ID == String {
         }
         let fresh = Set(page.rows.map(\.id))
         rows = page.rows + rows.filter { !fresh.contains($0.id) }
+        // A chat left open for days: drop what polling piled up and start again from the newest page.
+        // Not once an older page was fetched, which would take away what he is reading.
+        if pageCount == 1, rows.count > Self.piled { self = page }
     }
+
+    static var piled: Int { 500 }
 
     private(set) var pageCount = 0
     private var seen = Set<String>()

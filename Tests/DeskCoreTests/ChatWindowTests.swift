@@ -1,0 +1,65 @@
+import Foundation
+import Testing
+@testable import DeskCore
+
+private func ids(_ range: Range<Int>) -> [String] { range.map { "m\($0)" } }
+
+@Test func aLongChatShowsOnlyItsLatest() {
+    let window = ChatWindow()
+    #expect(window.range(in: []) == 0..<0)
+    #expect(window.range(in: ids(0..<10)) == 0..<10)
+    #expect(window.range(in: ids(0..<1000)) == 940..<1000)
+    #expect(window.showsLatest(in: ids(0..<1000)))
+}
+
+@Test func olderMessagesReplaceNewerOnesInsteadOfPilingUp() {
+    var window = ChatWindow()
+    let loaded = ids(0..<100)
+    #expect(window.older(in: loaded))
+    #expect(window.range(in: loaded) == 0..<60) // m40, the oldest before, is still there
+    #expect(!window.showsLatest(in: loaded))
+    #expect(!window.older(in: loaded)) // nothing older is loaded: fetch
+    // The next page arrives above m0. Nothing between the pages is skipped.
+    let more = ids(-100..<100)
+    window.added(above: "m0", in: more)
+    #expect(window.range(in: more) == 60..<120)
+    #expect(more[window.range(in: more)].contains("m0"))
+    // A reply that arrives now doesn't move what he is reading.
+    #expect(window.range(in: more + ["new"]) == 60..<120)
+    window.latest()
+    #expect(window.range(in: more + ["new"]) == 141..<201)
+}
+
+@Test func everyLoadedMessageCanBeReached() {
+    var window = ChatWindow()
+    let loaded = ids(0..<437)
+    var seen = Set(loaded[window.range(in: loaded)])
+    while window.older(in: loaded) {
+        #expect(window.range(in: loaded).count <= ChatWindow.limit)
+        seen.formUnion(loaded[window.range(in: loaded)])
+    }
+    #expect(seen.count == 437)
+}
+
+@Test func aMessageThatIsGoneMeansTheLatest() {
+    var window = ChatWindow()
+    #expect(window.older(in: ids(0..<100)))
+    #expect(window.showsLatest(in: ids(500..<600)))
+}
+
+@Test func aChatLeftOpenDoesNotGrowForever() throws {
+    func page(_ range: Range<Int>, older: String?) throws -> ChatPage<ChatMessage> {
+        let rows = range.reversed().map {
+            #"{"id":"m\#($0)","time":"now","text":"x","channel":"Desk","direction":"employee","kind":"message","receipt":"delivered"}"#
+        }.joined(separator: ",")
+        let link = older.map { #","older":"\#($0)""# } ?? ""
+        return try ChatPage(path: "/t") { _ in Data(#"{"path":"/t","rows":[\#(rows)]\#(link)}"#.utf8) }
+    }
+    var open = try page(0..<100, older: "h0")
+    for end in stride(from: 150, through: 5000, by: 50) {
+        open.refresh(try page(end - 100..<end, older: "h\(end)"))
+        #expect(open.rows.count <= 500)
+        #expect(open.rows.first?.id == "m\(end - 1)")
+        #expect(Set(open.rows.map(\.id)).count == open.rows.count)
+    }
+}

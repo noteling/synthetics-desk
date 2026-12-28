@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ChatBrowser: View {
     @Environment(\.scenePhase) private var phase
+    @State private var window = ChatWindow()
     let chat: Conversations
     let desk: DeskSession?
     let navigate: (ChatRead) -> Void
@@ -119,19 +120,40 @@ struct ChatBrowser: View {
             .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollViewReader { reader in
-                timeline(person, height: height, local: local)
+                timeline(person, height: height, local: local, reader: reader)
                     .onChange(of: local.last?.id) { _, latest in
-                        if let latest { reader.scrollTo(latest, anchor: .bottom) }
+                        guard let latest else { return }
+                        window.latest() // what he just wrote is at the end
+                        Task { reader.scrollTo(latest, anchor: .bottom) }
+                    }
+                    // An older page went in above. Stay at the message he was reading.
+                    .onChange(of: chat.timeline.first?.id) { old, _ in
+                        let ids = chat.timeline.map(\.id)
+                        guard let old, ids.dropFirst().contains(old) else { return }
+                        window.added(above: old, in: ids)
+                        Task { reader.scrollTo(old, anchor: .top) }
                     }
             }
+            .onChange(of: person.id) { window.latest() }
         }
     }
 
-    private func timeline(_ person: ChatEmployee, height: CGFloat, local: [LocalBubble]) -> some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                if chat.history?.older != nil {
-                    Button("Show older messages") { navigate(.moreHistory) }
+    private func timeline(_ person: ChatEmployee, height: CGFloat, local: [LocalBubble],
+                          reader: ScrollViewProxy) -> some View {
+        let rows = chat.timeline
+        let ids = rows.map(\.id)
+        let shown = window.range(in: ids)
+        return ScrollView {
+            // Not lazy. A lazy stack guesses the height of rows it hasn't built, and Desk 0.2.0 was
+            // caught laying those rows out without end, at 18 GB. Every row shown is built instead,
+            // and ChatWindow limits how many that is.
+            VStack(alignment: .leading, spacing: 0) {
+                if shown.lowerBound > 0 || chat.history?.older != nil {
+                    Button("Show older messages") {
+                        guard window.older(in: ids) else { return navigate(.moreHistory) }
+                        let reading = ids[shown.lowerBound]
+                        Task { reader.scrollTo(reading, anchor: .top) }
+                    }
                         .buttonStyle(.link).font(DeskStyle.small).frame(maxWidth: .infinity)
                 }
                 if desk?.loadingHistory == true {
@@ -145,9 +167,8 @@ struct ChatBrowser: View {
                             .foregroundStyle(DeskStyle.quiet)
                     }
                 }
-                let rows = chat.timeline
                 let latest = local.isEmpty ? rows.last(where: { $0.direction == .human })?.id : nil
-                ForEach(Array(rows.enumerated()), id: \.element.id) { index, message in
+                ForEach(shown.map { (index: $0, message: rows[$0]) }, id: \.message.id) { index, message in
                     let before = index == 0 ? nil : rows[index - 1]
                     ChatBubble(desk: desk, message: message, previous: before?.direction,
                                next: index + 1 < rows.count ? rows[index + 1].direction : nil,
@@ -167,7 +188,14 @@ struct ChatBrowser: View {
                                    }
                                })
                 }
-                ForEach(local) { row in
+                if shown.upperBound < rows.count {
+                    Button("Back to the latest messages") {
+                        window.latest()
+                        if let newest = ids.last { Task { reader.scrollTo(newest, anchor: .bottom) } }
+                    }
+                    .buttonStyle(.link).font(DeskStyle.small).frame(maxWidth: .infinity).padding(.top, 12)
+                }
+                ForEach(shown.upperBound == rows.count ? local : []) { row in
                     MessageRow(avatar: .you, name: "You", time: MessageClock().time(row.written)) {
                         if !row.text.isEmpty { MessageBody(text: row.text) }
                         if let file = row.filename {
@@ -183,7 +211,9 @@ struct ChatBrowser: View {
                         }
                     }
                 }
-            }.padding(16)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
         }
         .coordinateSpace(name: "timeline")
         .defaultScrollAnchor(.bottom)

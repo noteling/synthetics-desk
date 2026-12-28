@@ -1,0 +1,39 @@
+/// Which of the loaded messages are on screen, oldest first. The list builds every row it is given,
+/// so it is never given more than `limit`, however long the chat or however many older pages are loaded.
+public struct ChatWindow: Equatable {
+    public static let limit = 60
+    public static let step = 40
+
+    /// The newest message shown while he reads older ones. nil follows the latest.
+    private var last: String?
+    public init() {}
+
+    public func range(in ids: [String]) -> Range<Int> {
+        // A message that is gone (a fresh first page) means back to the latest.
+        let end = last.flatMap { ids.firstIndex(of: $0) }.map { $0 + 1 } ?? ids.count
+        return max(0, end - Self.limit)..<end
+    }
+
+    public func showsLatest(in ids: [String]) -> Bool { range(in: ids).upperBound == ids.count }
+
+    /// Show older messages that are already loaded. False when there are none, so they must be fetched.
+    public mutating func older(in ids: [String]) -> Bool {
+        let start = range(in: ids).lowerBound
+        guard start > 0 else { return false }
+        show(from: start - Self.step, in: ids)
+        return true
+    }
+
+    /// A page was added above `first`, which was the oldest one loaded.
+    public mutating func added(above first: String, in ids: [String]) {
+        guard let index = ids.firstIndex(of: first), index > 0 else { return }
+        show(from: index - Self.step, in: ids)
+    }
+
+    public mutating func latest() { last = nil }
+
+    private mutating func show(from start: Int, in ids: [String]) {
+        let end = max(0, start) + Self.limit
+        last = end < ids.count ? ids[end - 1] : nil
+    }
+}

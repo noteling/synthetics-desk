@@ -1,0 +1,198 @@
+@preconcurrency import Darwin
+import SwiftUI
+import Testing
+@testable import DeskCore
+@testable import SyntheticsDesk
+
+// Desk 0.2.0 was caught laying out one chat forever: a full core, 18 GB, and no return to the run loop.
+// The real chat view with long, uneven messages, driven the ways a person and a poll drive it.
+// Uses only calls that c9b36f6 (0.2.1) has too, so the same file can be run there to see it fail.
+// A stuck main thread can't fail a test, so a separate thread ends the process and names the step.
+// More rounds: DESK_LONG_CHAT_ROUNDS=200 swift test --filter longChatSettles
+
+private final class Watchdog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var beat = ProcessInfo.processInfo.systemUptime
+    private var step = "start"
+    private var done = false
+
+    static func footprint() -> UInt64 {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        return result == KERN_SUCCESS ? info.phys_footprint : 0
+    }
+
+    init(stall: Double = 10, growth: UInt64 = 1 << 30) {
+        let start = Self.footprint()
+        Thread.detachNewThread { [self] in
+            while true {
+                Thread.sleep(forTimeInterval: 0.1)
+                lock.lock()
+                let (finished, waited, now) = (done, ProcessInfo.processInfo.systemUptime - beat, step)
+                lock.unlock()
+                if finished { return }
+                let used = Self.footprint()
+                if waited > stall || used > start + growth {
+                    let text = "LONG CHAT STUCK step=\(now) seconds=\(Int(waited)) grew=\(Int64(used) - Int64(start) >> 20) MB\n"
+                    FileHandle.standardError.write(Data(text.utf8))
+                    _exit(70)
+                }
+            }
+        }
+    }
+
+    func at(_ name: String) {
+        lock.lock(); defer { lock.unlock() }
+        beat = ProcessInfo.processInfo.systemUptime
+        step = name
+    }
+
+    func finish() { lock.lock(); done = true; lock.unlock() }
+}
+
+private struct Seeded: RandomNumberGenerator {
+    var state: UInt64
+    mutating func next() -> UInt64 {
+        state &+= 0x9E3779B97F4A7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+        z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+        return z ^ (z >> 31)
+    }
+}
+
+/// Two people, newest message first, a hundred to a page, like the service.
+@MainActor private final class LongChats {
+    private var rows = [String: [[String: Any]]]()
+    private var count = 0
+    var random: Seeded
+
+    init(seed: UInt64) {
+        random = Seeded(state: seed)
+        for person in ["fern", "ash"] { for _ in 0..<250 { add(to: person) } }
+    }
+
+    func add(to person: String) {
+        count += 1
+        let line = "A sentence of ordinary length that has to wrap when the window is narrow. "
+        let text: String
+        switch Int.random(in: 0..<8, using: &random) {
+        case 0: text = "Yes."
+        case 1, 2: text = String(repeating: line, count: 2)
+        case 3, 4: text = (0..<Int.random(in: 3..<25, using: &random)).map { "- **Point \($0)** " + line }.joined(separator: "\n")
+        case 5: text = "```\n" + String(repeating: "let value = 1\n", count: 30) + "```"
+        case 6: text = String(repeating: line, count: 80)
+        default: text = String(repeating: line + "\n\n", count: Int.random(in: 1..<40, using: &random))
+        }
+        rows[person, default: []].append([
+            "id": "m\(count)", "direction": count % 3 == 0 ? "human" : "employee", "channel": "Desk",
+            "time": "2026-12-28T0\(count / 60 % 10):\(String(format: "%02d", count % 60)):00Z",
+            "kind": "message", "text": text, "receipt": count % 3 == 0 ? "accepted" : "unavailable"])
+    }
+
+    func answer(_ url: URL) throws -> Data {
+        let parts = url.path.split(separator: "/").map(String.init)
+        if url.lastPathComponent == "employees" {
+            return try JSONSerialization.data(withJSONObject: ["path": url.path, "rows": [
+                ["id": "fern", "name": "Fern", "route": "configured"], ["id": "ash", "name": "Ash", "route": "configured"]]])
+        }
+        guard parts.count == 5, parts[4] == "timeline", let all = rows[parts[3]] else { throw URLError(.badURL) }
+        // A cursor names how many messages are older than the page before it.
+        let cursor = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "older" }?.value
+        let end = cursor.flatMap { Int($0.dropFirst()) } ?? all.count
+        let start = max(0, end - 100)
+        var page: [String: Any] = ["path": url.path, "rows": Array(all[start..<end].reversed())]
+        if let cursor { page["cursor"] = cursor }
+        if start > 0 { page["older"] = "h\(start)" }
+        return try JSONSerialization.data(withJSONObject: page)
+    }
+}
+
+private struct LiveChat: View {
+    let desk: DeskSession
+    var body: some View {
+        if let chat = desk.chat {
+            ChatBrowser(chat: chat, desk: desk, navigate: { read in Task { await desk.chatRead(read) } }, admin: {})
+        }
+    }
+}
+
+@MainActor private func spin(_ seconds: Double) {
+    let end = Date(timeIntervalSinceNow: seconds)
+    while Date() < end { _ = RunLoop.main.run(mode: .default, before: min(end, Date(timeIntervalSinceNow: 0.02))) }
+}
+
+@MainActor private func transcript(in view: NSView?) -> NSScrollView? {
+    guard let view else { return nil }
+    // The transcript is the tallest thing that scrolls beside the people list.
+    let found = view.subviews.compactMap { transcript(in: $0) }
+    let own = (view as? NSScrollView).flatMap { $0.documentView is NSTableView || $0.documentView is NSTextView ? nil : $0 }
+    return (found + (own.map { [$0] } ?? [])).max { $0.frame.height < $1.frame.height }
+}
+
+@MainActor @Test(arguments: [UInt64(1), 2, 3])
+func longChatSettles(seed: UInt64) async throws {
+    let chats = LongChats(seed: seed)
+    let desk = DeskSession { request in
+        let url = request.url!
+        let pairing = url.path == "/pair"
+        return (pairing ? Data() : try chats.answer(url),
+                HTTPURLResponse(url: url, statusCode: pairing ? 303 : 200, httpVersion: nil,
+                                headerFields: ["Set-Cookie": "desk=" + String(repeating: "a", count: 64)])!)
+    }
+    await desk.openChat("fixture", port: "9898")
+    try #require(desk.chat?.timeline.count == 100)
+    _ = NSApplication.shared
+    let watch = Watchdog()
+    defer { watch.finish() }
+    // Never shown: no window appears and no focus moves.
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
+                          styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = NSHostingView(rootView: LiveChat(desk: desk))
+    defer { window.contentView = nil }
+    watch.at("open")
+    let opening = ProcessInfo.processInfo.systemUptime
+    window.contentView?.layoutSubtreeIfNeeded()
+    print("long chat seed \(seed): first layout \(ProcessInfo.processInfo.systemUptime - opening) s")
+    spin(1)
+    #expect((transcript(in: window.contentView)?.documentView?.frame.height ?? 0) > 1000) // it really is a long chat
+
+    let rounds = ProcessInfo.processInfo.environment["DESK_LONG_CHAT_ROUNDS"].flatMap(Int.init) ?? 12
+    for round in 0..<rounds {
+        let action = Int.random(in: 0..<6, using: &chats.random)
+        watch.at("seed \(seed) round \(round) action \(action)")
+        switch action {
+        case 0, 1: // one reply, or several at once after Desk was in the background
+            for _ in 0..<Int.random(in: 1...4, using: &chats.random) {
+                chats.add(to: desk.chat?.employee?.id ?? "fern")
+            }
+            await desk.pollChat()
+        case 2:
+            window.setContentSize(NSSize(width: Double.random(in: 720..<1500, using: &chats.random),
+                                         height: Double.random(in: 420..<1000, using: &chats.random)))
+        case 3:
+            if let scroll = transcript(in: window.contentView), let document = scroll.documentView {
+                let room = max(1, document.frame.height - scroll.contentView.bounds.height)
+                scroll.contentView.scroll(to: NSPoint(x: 0, y: Double.random(in: 0..<room, using: &chats.random)))
+                scroll.reflectScrolledClipView(scroll.contentView)
+            }
+        case 4: await desk.chatRead(.moreHistory)
+        default: await desk.chatRead(.employee(desk.chat?.employee?.id == "fern" ? "ash" : "fern"))
+        }
+        spin(0.25)
+    }
+    // Left alone, it must go quiet: an idle chat uses next to no processor time.
+    watch.at("idle")
+    spin(1)
+    let before = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+    spin(3)
+    let busy = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - before) / 1e9
+    print("long chat seed \(seed): idle CPU \(busy) s of 3, footprint \(Watchdog.footprint() >> 20) MB")
+    #expect(busy < 1)
+}

@@ -1,4 +1,5 @@
 import DeskCore
+import ImageIO
 import SwiftUI
 
 /// One message: who, when, what. Everyone is on the left, so long answers get the full width.
@@ -132,6 +133,8 @@ private struct MediaView: View {
     private var thumbnailHeight: CGFloat { min(240, max(36, viewportHeight - 150)) }
     private var isImage: Bool { ["image/png", "image/jpeg"].contains(media.mime) }
 
+    // Every loaded row exists at once, so a picture waits until it is within a screen of being seen.
+    @State private var near = false
     @State private var preview: NSImage?
     @State private var notice: String?
     @State private var confirmingRemoval = false
@@ -174,13 +177,35 @@ private struct MediaView: View {
             if let notice { Text(notice).foregroundStyle(.secondary) }
         }
         .font(.callout)
-        .task {
-            guard isImage else { return }
+        .background {
+            if isImage && !near {
+                GeometryReader { place in
+                    let frame = place.frame(in: .named("timeline"))
+                    Color.clear.onChange(of: viewportHeight > 0 && frame.maxY > -viewportHeight &&
+                                             frame.minY < viewportHeight * 2, initial: true) { _, close in
+                        if close { near = true }
+                    }
+                }
+            }
+        }
+        .task(id: near) {
+            guard isImage, near, preview == nil else { return }
             let file = await desk.download(row, at: target)
             guard !Task.isCancelled else { return }
-            preview = file.flatMap { NSImage(data: $0.bytes) }
+            preview = file.flatMap { Self.thumbnail($0.bytes) }
             if preview == nil { notice = "Image unavailable" }
         }
+    }
+
+    /// Small enough to keep for every picture in a long chat. Save As still writes the original.
+    private static func thumbnail(_ bytes: Data) -> NSImage? {
+        guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 640
+              ] as CFDictionary) else { return nil }
+        return NSImage(cgImage: image, size: .zero)
     }
 
     private func save() async {
