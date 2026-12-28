@@ -218,8 +218,26 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         await refresh()
     }
 
-    private func connect(_ code: String, port input: String) async {
-        guard !busy, !paired, !code.isEmpty else { return }
+    /// Development mode only. A normal Desk service has no such route and refuses it.
+    public func openDevelopment(as person: Development.Person, port: String = Development.port) async {
+        guard !busy, !paired else { return }
+        await connect(to: "/development/connect", form: "who=" + person.rawValue, port: port,
+                      offline: "Start the Desk development service on this Mac, then choose Connect.",
+                      refused: "That isn’t a Desk development service.")
+        await chatRead(.start)
+    }
+
+    private func connect(_ code: String, port: String) async {
+        guard !code.isEmpty else { return }
+        let escaped = code.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+        // Ask for a session that lasts while it's used. Older engines ignore this and keep 12 hours.
+        await connect(to: "/pair", form: "code=\(escaped)&keep=1", port: port,
+                      offline: "Start Answer Desk on this Mac or correct port \(port), then pair again.",
+                      refused: "Check the Answer Desk port and pair with a fresh one-time code.")
+    }
+
+    private func connect(to path: String, form: String, port input: String, offline: String, refused: String) async {
+        guard !busy, !paired else { return }
         guard input.utf8.allSatisfy({ (48...57).contains($0) }),
               let number = UInt16(input), number > 0 else {
             message = "Enter a port from 1 to 65535."
@@ -229,22 +247,20 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         busy = true
         defer { busy = false }
         message = nil
-        var request = URLRequest(url: URL(string: origin + "/pair")!)
+        var request = URLRequest(url: URL(string: origin + path)!)
         request.httpMethod = "POST"
         request.setValue(origin, forHTTPHeaderField: "Origin")
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        let escaped = code.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
-        // Ask for a session that lasts while it's used. Older engines ignore this and keep 12 hours.
-        request.httpBody = Data("code=\(escaped)&keep=1".utf8)
+        request.httpBody = Data(form.utf8)
         guard let (_, response) = try? await send(request) else {
-            message = "Start Answer Desk on this Mac or correct port \(port), then pair again."
+            message = offline
             return
         }
         guard response.url == request.url, response.statusCode == 303,
               let header = response.value(forHTTPHeaderField: "Set-Cookie"),
               let value = header.split(separator: ";").first,
               let session = SavedSession(cookie: String(value), port: port) else {
-            message = "Check the Answer Desk port and pair with a fresh one-time code."
+            message = refused
             return
         }
         cookie = session.cookie
