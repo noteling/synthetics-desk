@@ -17,6 +17,8 @@ struct ChatBubble: View {
     let next: ChatMessage.Direction?
     let name: String
     let newReply: Bool
+    /// Set on the first message of a day.
+    var day: String?
     let admin: () -> Void
 
     var viewportHeight: CGFloat = 0
@@ -27,16 +29,25 @@ struct ChatBubble: View {
     var body: some View {
         let turn = message.direction.turn(after: previous)
         VStack(spacing: 0) {
-            if turn.divider {
+            if let day {
+                HStack {
+                    VStack { Divider() }
+                    Text(day).font(.caption.weight(.medium)).foregroundStyle(.secondary).fixedSize()
+                    VStack { Divider() }
+                }.padding(.vertical, 8).accessibilityElement(children: .combine)
+            } else if turn.divider {
                 Divider().padding(.vertical, 8)
             }
             HStack(spacing: 0) {
                 if turn.right { Spacer(minLength: 36) }
                 VStack(alignment: turn.right ? .trailing : .leading, spacing: 4) {
-                    if turn.header {
+                    if turn.header || day != nil {
                         HStack(alignment: .firstTextBaseline) {
                             Text(turn.right ? "You" : name).font(.callout.weight(.semibold))
-                            Text(message.time).font(.caption2).foregroundStyle(.secondary)
+                            if let time = MessageClock().time(message.time) {
+                                Text(time).font(.caption2).foregroundStyle(.secondary)
+                                    .help(MessageClock().full(message.time) ?? "")
+                            }
                         }
                     }
                     if newReply {
@@ -70,7 +81,7 @@ struct ChatBubble: View {
                     if message.receipt.visible(from: message.direction, next: next) {
                         Text("\(message.channel) · \(message.receipt.rawValue)")
                             .font(.caption2).foregroundStyle(.secondary)
-                            .help(message.time)
+                            .help(MessageClock().full(message.time) ?? "")
                     }
                     switch message.kind {
                     case .question: Button("Check Admin → Needs you") { admin() }

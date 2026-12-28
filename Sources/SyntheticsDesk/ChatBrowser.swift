@@ -116,7 +116,9 @@ struct ChatBrowser: View {
                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, message in
                     ChatBubble(desk: desk, message: message, previous: index == 0 ? nil : rows[index - 1].direction,
                                next: index + 1 < rows.count ? rows[index + 1].direction : nil,
-                               name: person.name, newReply: chat.replyBadges.contains(message.id), admin: admin,
+                               name: person.name, newReply: chat.replyBadges.contains(message.id),
+                               day: MessageClock().day(message.time, after: index == 0 ? nil : rows[index - 1].time),
+                               admin: admin,
                                viewportHeight: height, active: phase == .active,
                                observeReply: desk?.chatError == nil && (message.requiresDisplay ||
                                    desk?.watchesForReading(message) == true),
