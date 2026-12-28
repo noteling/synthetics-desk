@@ -79,11 +79,25 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     public var unread: Set<String> { dots.unread }
 
     public func viewed(_ reply: String, at target: Destination, active: Bool, visible: Bool) {
-        guard target == destination, chatError == nil,
-              chat?.timeline.contains(where: { $0.id == reply && $0.direction == .employee }) == true
-        else { return }
-        dots.viewed(target.employee, reply: reply, active: active, visible: visible)
+        guard target == destination, chatError == nil else { return }
+        let replies = chat?.timeline.filter { $0.direction == .employee }.map(\.id) ?? []
+        guard let index = replies.firstIndex(of: reply) else { return }
+        dots.viewed(target.employee, reply: reply, earlier: Array(replies[..<index]), active: active, visible: visible)
     }
+
+    /// The reply whose visibility counts as reading this chat: the newest one shown,
+    /// whether or not the people list has caught up, or the one that list calls unread.
+    public func watchesForReading(_ message: ChatMessage) -> Bool {
+        guard message.direction == .employee, chatError == nil, let chat, let person = chat.employee else { return false }
+        if dots.unread.contains(person.id), message.id == person.latest_reply_id { return true }
+        return message.id == chat.timeline.last { $0.direction == .employee }?.id
+            && !dots.hasSeen(person.id, reply: message.id)
+    }
+
+    // Kept apart from the chat so a stopped send still names its recipient when chat closes.
+    private var names = [String: String]()
+    public func recipient(of sent: ChatSubmission) -> String { names[sent.employee] ?? "unknown person" }
+
     private struct DisplayKey: Hashable {
         let target: Destination
         let id: String
@@ -584,6 +598,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     }
 
     private func loaded(_ people: Conversations.People, at started: ContinuousClock.Instant) {
+        names.merge(people.rows.map { ($0.id, $0.name) }) { $1 }
         dots.refresh(people.rows)
         statuses.update(people: people.rows, at: started)
     }
@@ -641,6 +656,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         pinsUnavailable = false
         pinBoard = PinBoard()
         pairing = UUID()
+        names.removeAll()
         dots = ReplyDots()
         files.removeAll()
         drafts.removeAll()

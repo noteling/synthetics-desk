@@ -11,6 +11,8 @@ import Testing
     var hold: (String) -> Bool = { _ in false }
     var delay: (String) -> Duration = { _ in .zero }
     var fail = Set<String>()
+    var latest = [String: String]()
+    var newest = [String: String]()
     var status = [String: Int]()
     var team: [String: (state: String, health: String, questions: String)] = [:]
     lazy var desk = DeskSession { [weak self] in
@@ -55,12 +57,12 @@ import Testing
         if path.hasSuffix("/timeline") {
             let id = path.split(separator: "/").dropLast().last!
             return """
-            {"path":"\(path)","rows":[{"id":"m-\(id)","time":"now","text":"Hello from \(id)","channel":"Desk",
+            {"path":"\(path)","rows":[{"id":"\(newest[id] ?? "m-" + id)","time":"now","text":"Hello from \(id)","channel":"Desk",
               "direction":"employee","kind":"message","receipt":"delivered"}]}
             """
         }
         if path.hasSuffix("/employees") {
-            let rows = Self.people.map { #"{"id":"\#($0)","name":"\#($0.capitalized)","route":"configured"}"# }
+            let rows = Self.people.map { #"{"id":"\#($0)","name":"\#($0.capitalized)","route":"configured","latest_reply_id":"\#(latest[$0] ?? "m-" + $0)"}"# }
             return #"{"path":"\#(path)","rows":[\#(rows.joined(separator: ","))]}"#
         }
         if path.hasSuffix("/inbox") {
@@ -179,6 +181,79 @@ import Testing
     #expect(desk.chat?.timeline.map(\.text) == ["Hello from fern"])
     await desk.chatRead(.employee("ash"))
     #expect(desk.localBubbles(for: "ash").map(\.text) == ["For Ash"]) // no echo in this fixture yet
+}
+
+// The list can be a full round behind the open chat.
+@MainActor @Test func aReplyReadBeforeTheListCatchesUpStaysRead() async throws {
+    let office = Office(), desk = office.desk
+    await office.open()
+    office.newest["ash"] = "m-new"
+    await desk.pollChat()
+    let ash = try #require(desk.destination)
+    let row = try #require(desk.chat?.timeline.last)
+    #expect(row.id == "m-new" && !desk.unread.contains("ash"))
+    // The view only reports rows it is told to watch, so this must not wait for the list.
+    #expect(desk.watchesForReading(row))
+    desk.viewed("m-new", at: ash, active: true, visible: true)
+    #expect(!desk.watchesForReading(row))
+    await desk.chatRead(.employee("fern"))
+    office.latest["ash"] = "m-new"
+    await desk.pollPeople()
+    #expect(!desk.unread.contains("ash"))
+    office.latest["ash"] = "m-later"
+    await desk.pollPeople()
+    #expect(desk.unread == ["ash"])
+}
+
+@MainActor @Test func aSendNamesItsRecipientAfterASwitch() async throws {
+    let office = Office(), desk = office.desk
+    await office.open()
+    let ash = try #require(desk.destination)
+    desk.edit("For Ash", at: ash)
+    office.hold = { $0.hasSuffix("/ash/send") }
+    let send = Task { await desk.compose(ash) }
+    try await office.arrives("/ash/send")
+    await desk.chatRead(.employee("fern"))
+    let sent = try #require(desk.outgoing)
+    #expect(desk.recipient(of: sent) == "Ash")
+    office.hold = { _ in false }
+    await office.release("/ash/send")
+    await send.value
+}
+
+// The refresh that follows a send must leave a person chosen meanwhile alone.
+@MainActor @Test func aFinishedSendDoesNotRestartAClick() async throws {
+    let office = Office(), desk = office.desk
+    await office.open()
+    let ash = try #require(desk.destination)
+    desk.edit("For Ash", at: ash)
+    office.hold = { $0.hasSuffix("/ash/send") || $0.hasSuffix("/fern/timeline") }
+    let send = Task { await desk.compose(ash) }
+    try await office.arrives("/ash/send")
+    let click = Task { await desk.chatRead(.employee("fern")) }
+    try await office.arrives("/fern/timeline")
+    office.hold = { _ in false }
+    await office.release("/ash/send")
+    await send.value
+    #expect(office.count("/fern/timeline") == 1)
+    #expect(desk.chat?.employee?.id == "fern" && desk.loadingHistory)
+    await office.release("/fern/timeline")
+    await click.value
+    #expect(desk.chat?.timeline.map(\.text) == ["Hello from fern"])
+}
+
+@MainActor @Test func choosingSomeoneClearsThePreviousError() async throws {
+    let office = Office(), desk = office.desk
+    await office.open()
+    office.fail = ["/ash/timeline"]
+    await desk.pollChat()
+    #expect(desk.chatError == .unavailable)
+    office.hold = { $0.hasSuffix("/fern/timeline") }
+    let click = Task { await desk.chatRead(.employee("fern")) }
+    try await office.arrives("/fern/timeline")
+    #expect(desk.chatError == nil && desk.loadingHistory) // while loading, not only afterwards
+    await office.release("/fern/timeline")
+    await click.value
 }
 
 @MainActor @Test func aFailedSwitchKeepsTheChoice() async throws {

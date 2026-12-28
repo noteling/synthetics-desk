@@ -41,6 +41,21 @@ private func roster(_ marker: String) throws -> [ChatEmployee] {
     #expect(dots.unread.isEmpty)
 }
 
+@Test func replyReadBeforeTheListKnowsIt() throws {
+    var dots = ReplyDots()
+    dots.refresh(try roster("\"old\""))
+    dots.viewed("one", reply: "second", earlier: ["old", "first"], active: true, visible: true)
+    for marker in ["first", "second"] {
+        dots.refresh(try roster("\"\(marker)\""))
+        #expect(dots.unread.isEmpty)
+    }
+    dots.refresh(try roster("\"third\""))
+    #expect(dots.unread == ["one"])
+    dots.viewed("one", reply: "third", active: false, visible: true)
+    dots.refresh(try roster("\"third\""))
+    #expect(dots.unread == ["one"])
+}
+
 @MainActor @Test func sessionDotIsolation() async throws {
     @MainActor final class State {
         var marker = false

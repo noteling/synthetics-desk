@@ -119,8 +119,7 @@ struct ChatBrowser: View {
                                name: person.name, newReply: chat.replyBadges.contains(message.id), admin: admin,
                                viewportHeight: height, active: phase == .active,
                                observeReply: desk?.chatError == nil && (message.requiresDisplay ||
-                                   desk?.unread.contains(person.id) == true &&
-                                   message.direction == .employee && message.id == person.latest_reply_id),
+                                   desk?.watchesForReading(message) == true),
                                onViewed: { [target = desk?.destination] in
                                    guard let desk, let target, phase == .active else { return }
                                    desk.viewed(message.id, at: target, active: true, visible: true)
@@ -168,7 +167,7 @@ struct SubmissionView: View {
     var body: some View {
         HStack {
             VStack(alignment: .leading) {
-                Text("To \(sent.employee) · \(status)").font(.caption)
+                Text("To \(desk.recipient(of: sent)) · \(status)").font(.caption)
                 if let file = sent.file { Label(file.name, systemImage: "paperclip").lineLimit(1) }
                 Text(sent.text).textSelection(.enabled).lineLimit(3)
             }
