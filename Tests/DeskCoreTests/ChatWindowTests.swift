@@ -8,7 +8,7 @@ private func ids(_ range: Range<Int>) -> [String] { range.map { "m\($0)" } }
     let window = ChatWindow()
     #expect(window.range(in: []) == 0..<0)
     #expect(window.range(in: ids(0..<10)) == 0..<10)
-    #expect(window.range(in: ids(0..<1000)) == 940..<1000)
+    #expect(window.range(in: ids(0..<1000)) == 960..<1000)
     #expect(window.showsLatest(in: ids(0..<1000)))
 }
 
@@ -17,19 +17,21 @@ private func ids(_ range: Range<Int>) -> [String] { range.map { "m\($0)" } }
     let loaded = ids(0..<100)
     let moved = window.older(in: loaded)
     #expect(moved)
-    #expect(window.range(in: loaded) == 0..<60) // m40, the oldest before, is still there
+    #expect(window.range(in: loaded) == 34..<74) // m60, the oldest before, is still there
     #expect(!window.showsLatest(in: loaded))
+    while window.range(in: loaded).lowerBound > 0 { _ = window.older(in: loaded) }
+    #expect(window.range(in: loaded) == 0..<40)
     let movedAgain = window.older(in: loaded)
     #expect(!movedAgain) // nothing older is loaded: fetch
     // The next page arrives above m0. Nothing between the pages is skipped.
     let more = ids(-100..<100)
     window.added(above: "m0", in: more)
-    #expect(window.range(in: more) == 60..<120)
+    #expect(window.range(in: more) == 74..<114)
     #expect(more[window.range(in: more)].contains("m0"))
     // A reply that arrives now doesn't move what he is reading.
-    #expect(window.range(in: more + ["new"]) == 60..<120)
+    #expect(window.range(in: more + ["new"]) == 74..<114)
     window.latest()
-    #expect(window.range(in: more + ["new"]) == 141..<201)
+    #expect(window.range(in: more + ["new"]) == 161..<201)
 }
 
 @Test func everyLoadedMessageCanBeReached() {

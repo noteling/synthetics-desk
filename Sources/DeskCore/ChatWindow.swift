@@ -1,8 +1,8 @@
 /// Which of the loaded messages are on screen, oldest first. The list builds every row it is given,
 /// so it is never given more than `limit`, however long the chat or however many older pages are loaded.
 public struct ChatWindow: Equatable {
-    public static let limit = 60
-    public static let step = 40
+    public static let limit = 40
+    public static let step = 26
 
     /// The newest message shown while he reads older ones. nil follows the latest.
     private var last: String?
