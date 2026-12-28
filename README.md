@@ -54,11 +54,12 @@ A desktop app for the person who works with Synthetics employees
 
 The goal: one window that shows what your employees need from you, and lets you talk to them:
 
-- **Needs you**: questions waiting for your answer. Read them in Admin or Chat.
+- **Needs you**: questions waiting for your answer. Read them in Admin, answer them in Chat.
 - **Worth noticing**: finished goals, results and reports.
 - **Blockers**: work that is stuck, on whom, and since when.
 - **You could**: suggestions from your employees, with yes or no.
-- **Chat**: talk with each employee, with history.
+- **Chat**: talk with each employee, with history. When someone isn't running or has reached today's
+  limit, a button under their name fixes it after you confirm. It needs a service that offers this.
 
 Messages can come from any source. The app is one more channel under the Synthetics
 channel contract, so a team's own Slack, email or other connector keeps working
@@ -136,7 +137,23 @@ In **Needs you**, Admin and Chat show the full wrapped question when the
 inbox supplies it. Older servers may send only a shortened title. For a
 read-only question, check the employee’s chat for the original message or
 ask them for the details. A chat reply doesn’t formally answer the question
-or remove its pin. Use the web desk for approvals.
+or remove its card. Desk never gives approvals.
+
+**Answering in Chat.** A question for you appears as a **Needs you** card at
+the top of that employee's chat. If there are several, the arrows on the card
+go through them. When your engine allows
+[answering on the card](https://github.com/noteling/synthetic/blob/main/docs/answer-desk.md),
+write in the card's own box and choose **Send reply**. If the card asks you to
+do something, it also has **Done**; a note is optional. Either button closes
+the request: the card goes away once the answer is saved, and Desk shows
+**Sent to** with the employee's name. To ask something first, use the message
+box at the bottom of the chat. That leaves the card open.
+If Desk can't tell whether an answer arrived, the card keeps your text and
+offers **Try again**, which can't send it twice. If the request was already
+answered or withdrawn, Desk says so, and what you wrote isn't sent.
+A card without these buttons says where to reply instead.
+
+**Reviewing a question.** Some engines offer a separate review step instead.
 When available, choose **Review question** to read the full current
 question in a separate sheet. Scroll the question without losing the answer
 controls. Type your answer and choose **Send answer**. An accepted receipt
@@ -153,7 +170,7 @@ receipt is uncertain, **Retry identical answer** resends the original bytes
 only on request. Discarding the retry does not recall a sent answer.
 Quitting or session expiry still loses local drafts and retries. For read-only chat,
 choose **Try sample**. Chat opens on Fern’s direct messages. Choose
-**Show older** to see email, Slack and Desk together in time order.
+**Show older messages** to see email, Slack and Desk together in time order.
 Select Ash for an empty chat.
 Switch to **Admin** for the four lists; Chat retains the loaded conversation.
 The composer is disabled in this read-only view. This uses
@@ -171,12 +188,21 @@ on separate lines for blocks. “Is typing…” means the employee has
 started on your message; “Waiting for” means it hasn’t been picked up yet.
 A message is not a tracked answer. Stored means accepted, not read.
 Send again while a message is pending to queue more in order. Accepted
-messages clear automatically. A failure pauses the queue. Dismiss only
-the current message, then choose **Send queued** to resume (check the
-destination first). Disconnecting or
-session expiry clears unsent messages. For an unconfirmed send, check history
-first; **Retry identical message** uses the original request ID. Dismiss
-does not recall a message, and sending again as new may duplicate it.
+messages clear automatically. If a message fails, only later messages to the
+same person wait; everyone else's still go out. The reason and your choices
+are under the message:
+
+- **Not sent:** choose **Edit** to put it back in the message box or
+  **Delete** to drop it. **Try again** also appears if Desk couldn't reach
+  the service.
+- **Not sure this arrived:** choose **Try again**, which can't send it twice,
+  or **Hide**. Hide only removes it from this screen; it doesn't recall a
+  message that arrived, and writing it again may duplicate it.
+- **Waiting for the message above:** after you delete, hide or edit the failed
+  one, the next message is held until you choose **Send**. If you edited the
+  failed message, sending the new copy lets the rest go out too.
+
+Disconnecting or session expiry clears unsent messages.
 Drafts and retries live only in memory for this pairing. The active employee’s
 chat refreshes every two seconds in foreground; changes can reset
 pagination. **Refresh** in Chat reloads employees and keeps the one you chose.
@@ -185,7 +211,7 @@ The employee you click is selected at once; their messages follow. Chats you
 already opened show immediately and refresh behind that. You can choose
 someone else while a message is still being sent: it keeps its recipient.
 Each employee’s status is the last one Desk read. Older than a minute, it
-fades and says how old it is. “…” means the first status hasn’t arrived yet;
-“?” means Desk can’t read that employee’s status.
+fades and says how old it is. “?” means Desk is still checking or can’t read
+that employee’s status; the line at the top of the chat says which.
 
 License: Apache-2.0.
