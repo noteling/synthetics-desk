@@ -140,7 +140,7 @@ older of the two, counted from request start. Mark it as old after 60
 seconds instead of dropping it. Drop it if the inbox is refused (4xx). When
 one employee’s own read fails, keep their last status, marked, for up to 60
 seconds, then show it as unavailable. Undelivered messages (health "route")
-and unshared questions are notes on a status, not a status of their own.
+don’t change the status; unshared questions are a note on it.
 
 The composer sends the unchanged Markdown string. Both sides use the
 same display subset: single-level bold, italic, inline and fenced code,

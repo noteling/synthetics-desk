@@ -262,7 +262,7 @@ import Testing
     }
     #expect(label("elm") == "Status unavailable")
     #expect(label("ivy") == "Free · Idle · Questions not shared")
-    #expect(label("ash") == "Busy · Working · Some messages weren’t delivered")
+    #expect(label("ash") == "Busy · Working")
     #expect(label("fern") == "Free · Idle")
     // One bad read keeps the last status, marked. A lasting failure doesn't.
     office.team["elm"] = nil

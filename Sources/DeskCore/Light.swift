@@ -51,7 +51,7 @@ public struct SidebarLights {
         case "limit": return EmployeeLight(.impaired, "Daily limit reached")
         case "quarantine": return EmployeeLight(.impaired, "Routine quarantined")
         // An undelivered message, however old, says nothing about whether this
-        // person is working. Mention it; don't hide the status behind it.
+        // person is working, and the owner can't act on it here.
         case "up", "route": break
         case nil:
             // Older engines can confirm individual faults, not overall health.
@@ -63,14 +63,13 @@ public struct SidebarLights {
             }
         default: return unknown
         }
-        let note = row.health == "route" ? " · Some messages weren’t delivered" : ""
-        if let activity = person.activity(at: now) { return EmployeeLight(.busy, activity + note) }
-        if row.state == "working" { return EmployeeLight(.busy, "Working" + note) }
+        if let activity = person.activity(at: now) { return EmployeeLight(.busy, activity) }
+        if row.state == "working" { return EmployeeLight(.busy, "Working") }
         guard ["up", "route"].contains(row.health), row.state == "waiting" else { return unknown }
         switch row.questions_state {
-        case "ok" where row.needs_count == 0: return EmployeeLight(.free, "Idle" + note)
+        case "ok" where row.needs_count == 0: return EmployeeLight(.free, "Idle")
         // The owner chose not to share these. That isn't a failed read.
-        case "not_shared": return EmployeeLight(.free, "Idle · Questions not shared" + note)
+        case "not_shared": return EmployeeLight(.free, "Idle · Questions not shared")
         default: return unknown
         }
     }
