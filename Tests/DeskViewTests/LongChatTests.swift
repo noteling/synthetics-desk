@@ -38,7 +38,7 @@ private final class Watchdog: @unchecked Sendable {
                 if finished { return }
                 let used = Self.footprint()
                 if waited > stall || used > start + growth {
-                    let text = "LONG CHAT STUCK step=\(now) seconds=\(Int(waited)) grew=\(Int64(used) - Int64(start) >> 20) MB\n"
+                    let text = "LONG CHAT STUCK step=\(now) seconds=\(Int(waited)) grew=\((Int64(used) - Int64(start)) >> 20) MB\n"
                     FileHandle.standardError.write(Data(text.utf8))
                     _exit(70)
                 }
@@ -280,6 +280,12 @@ func longChatSettles(seed: UInt64) async throws {
             let y = clip.isFlipped ? clip.bounds.maxY - up : clip.bounds.minY + up
             let point = clip.convert(NSPoint(x: clip.bounds.midX, y: y), to: nil)
             let hit = content.hitTest(content.superview?.convert(point, from: nil) ?? point)
+            if let button = hit as? NSButton { // its mouseDown waits for a mouseUp of its own and would never return here
+                button.performClick(nil)
+                try await settle()
+                if try abs(room() - before) > 2 { return }
+                continue
+            }
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 let event = try #require(NSEvent.mouseEvent(
                     with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
