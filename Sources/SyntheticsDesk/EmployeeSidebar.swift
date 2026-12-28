@@ -70,7 +70,7 @@ struct EmployeeSidebar: View {
             }
         }
         .frame(width: 220)
-        .background(DeskStyle.side)
+        .background(DeskStyle.side, ignoresSafeAreaEdges: [])
     }
 
     private func person(_ row: EmployeeDirectory.Row) -> some View {

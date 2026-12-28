@@ -21,7 +21,8 @@ struct ChatBrowser: View {
         GeometryReader { geometry in
             browser(maximum: geometry.size.height * 0.5)
         }
-        .background(DeskStyle.page)
+        // Only behind the chat. By default a background also fills the title area, over any line shown above.
+        .background(DeskStyle.page, ignoresSafeAreaEdges: [])
     }
 
     private func light(_ person: ChatEmployee) -> EmployeeLight {
