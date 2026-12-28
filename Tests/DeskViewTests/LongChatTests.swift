@@ -320,6 +320,14 @@ private let tall = String(repeating: "A line of a long answer.\n\n", count: 60) 
         try await stage.arrive(tall)
         #expect(try stage.fromEnd() < 40, "reply after size \(size)")
     }
+    // A reply that arrives while a new size is still settling.
+    for size in [NSSize(width: 1000, height: 460), NSSize(width: 1000, height: 700), NSSize(width: 760, height: 460)] {
+        stage.window.setContentSize(size)
+        stage.window.contentView?.layoutSubtreeIfNeeded()
+        spin(0.01)
+        try await stage.arrive("Yes.")
+        #expect(try stage.fromEnd() < 40, "reply during size \(size)")
+    }
 }
 
 /// Writing while he reads further up takes him to his message, and the answer stays in view.
