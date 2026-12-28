@@ -196,3 +196,89 @@ func longChatSettles(seed: UInt64) async throws {
     print("long chat seed \(seed): idle CPU \(busy) s of 3, footprint \(Watchdog.footprint() >> 20) MB")
     #expect(busy < 1)
 }
+
+/// Reading further up, he must keep seeing the same lines when replies arrive.
+@MainActor @Test func longChatKeepsYourPlace() async throws {
+    let chats = LongChats(seed: 1)
+    let desk = DeskSession { request in
+        let url = request.url!
+        let pairing = url.path == "/pair"
+        return (pairing ? Data() : try chats.answer(url),
+                HTTPURLResponse(url: url, statusCode: pairing ? 303 : 200, httpVersion: nil,
+                                headerFields: ["Set-Cookie": "desk=" + String(repeating: "a", count: 64)])!)
+    }
+    await desk.openChat("fixture", port: "9898")
+    _ = NSApplication.shared
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
+                          styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = NSHostingView(rootView: LiveChat(desk: desk))
+    defer { window.contentView = nil }
+    window.contentView?.layoutSubtreeIfNeeded()
+    spin(0.5)
+    let scroll = try #require(transcript(in: window.contentView))
+    let document = try #require(scroll.documentView)
+    let room = document.frame.height - scroll.contentView.bounds.height
+    try #require(room > 1000)
+    #expect(abs(scroll.contentView.bounds.minY - room) < 40) // a chat opens at its end
+    func picture() throws -> Data {
+        let clip = scroll.contentView
+        let image = try #require(clip.bitmapImageRepForCachingDisplay(in: clip.bounds))
+        clip.cacheDisplay(in: clip.bounds, to: image)
+        return try #require(image.tiffRepresentation)
+    }
+    scroll.contentView.scroll(to: NSPoint(x: 0, y: room / 2))
+    scroll.reflectScrolledClipView(scroll.contentView)
+    spin(0.5)
+    let place = scroll.contentView.bounds.minY, before = try picture()
+    #expect(abs(place - room / 2) < 2)
+    #expect(try picture() == before) // two pictures of the same place are equal, so a difference means it moved
+    for _ in 0..<3 {
+        let newest = desk.chat?.timeline.last?.id
+        chats.add(to: "fern")
+        await desk.pollChat()
+        try #require(desk.chat?.timeline.last?.id != newest) // it did arrive
+        spin(0.3)
+        #expect(abs(scroll.contentView.bounds.minY - place) < 2)
+        #expect(try picture() == before)
+    }
+
+}
+
+/// At the end, new replies must stay in view.
+@MainActor @Test func longChatFollowsAtTheEnd() async throws {
+    let chats = LongChats(seed: 2)
+    let desk = DeskSession { request in
+        let url = request.url!
+        let pairing = url.path == "/pair"
+        return (pairing ? Data() : try chats.answer(url),
+                HTTPURLResponse(url: url, statusCode: pairing ? 303 : 200, httpVersion: nil,
+                                headerFields: ["Set-Cookie": "desk=" + String(repeating: "a", count: 64)])!)
+    }
+    await desk.openChat("fixture", port: "9898")
+    _ = NSApplication.shared
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
+                          styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = NSHostingView(rootView: LiveChat(desk: desk))
+    defer { window.contentView = nil }
+    window.contentView?.layoutSubtreeIfNeeded()
+    spin(0.5)
+    let scroll = try #require(transcript(in: window.contentView))
+    func fromEnd() -> CGFloat { (scroll.documentView?.frame.height ?? 0) - scroll.contentView.bounds.maxY }
+    func scrollTo(_ y: CGFloat) {
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        spin(0.3)
+    }
+    for round in 0..<8 {
+        if round == 4 { // read further up for a moment, then come back
+            scrollTo(200)
+            scrollTo((scroll.documentView?.frame.height ?? 0) - scroll.contentView.bounds.height)
+        }
+        chats.add(to: "fern")
+        await desk.pollChat()
+        spin(0.3)
+        #expect(abs(fromEnd()) < 40, "round \(round)")
+    }
+}

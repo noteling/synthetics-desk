@@ -4,6 +4,8 @@ import SwiftUI
 struct ChatBrowser: View {
     @Environment(\.scenePhase) private var phase
     @State private var window = ChatWindow()
+    /// The person whose chat is scrolled away from its end.
+    @State private var readingBack: String?
     let chat: Conversations
     let desk: DeskSession?
     let navigate: (ChatRead) -> Void
@@ -143,6 +145,7 @@ struct ChatBrowser: View {
         let rows = chat.timeline
         let ids = rows.map(\.id)
         let shown = window.range(in: ids)
+        let atLatest = shown.upperBound == ids.count
         return ScrollView {
             // Not lazy. A lazy stack guesses the height of rows it hasn't built, and Desk 0.2.0 was
             // caught laying those rows out without end, at 18 GB. Every row shown is built instead,
@@ -214,9 +217,17 @@ struct ChatBrowser: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
+            .background(GeometryReader { content in
+                // Changes only which rows come next, never the ones on screen, so it can't set off another layout.
+                Color.clear.onChange(of: content.frame(in: .named("timeline")).maxY <= height + 40) { _, atEnd in
+                    readingBack = atEnd ? nil : person.id
+                    if !atEnd { window.hold(in: ids) } else if atLatest { window.latest() }
+                }
+            })
         }
         .coordinateSpace(name: "timeline")
-        .defaultScrollAnchor(.bottom)
+        // New messages pull the view down only while he is at the end.
+        .defaultScrollAnchor(readingBack == person.id ? nil : .bottom)
         .id(person.id)
     }
 }

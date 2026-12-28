@@ -34,6 +34,20 @@ private func ids(_ range: Range<Int>) -> [String] { range.map { "m\($0)" } }
     #expect(window.range(in: more + ["new"]) == 161..<201)
 }
 
+@Test func aReplyDoesNotMoveWhatHeIsReading() {
+    var window = ChatWindow()
+    var loaded = ids(0..<100)
+    window.hold(in: loaded)
+    #expect(window.range(in: loaded) == 60..<100) // holding changes nothing on screen
+    loaded += ["new"]
+    #expect(window.range(in: loaded) == 60..<100)
+    #expect(!window.showsLatest(in: loaded))
+    window.hold(in: loaded) // still reading: a second hold doesn't jump ahead
+    #expect(window.range(in: loaded) == 60..<100)
+    window.latest()
+    #expect(window.range(in: loaded) == 61..<101)
+}
+
 @Test func everyLoadedMessageCanBeReached() {
     var window = ChatWindow()
     let loaded = ids(0..<437)

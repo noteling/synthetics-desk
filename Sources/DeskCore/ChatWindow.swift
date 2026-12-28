@@ -32,8 +32,13 @@ public struct ChatWindow: Equatable {
 
     public mutating func latest() { last = nil }
 
+    /// He is reading further up: keep exactly these rows, so a new reply can't move what he reads.
+    public mutating func hold(in ids: [String]) {
+        if showsLatest(in: ids) { last = ids.last }
+    }
+
     private mutating func show(from start: Int, in ids: [String]) {
-        let end = max(0, start) + Self.limit
-        last = end < ids.count ? ids[end - 1] : nil
+        let end = min(max(0, start) + Self.limit, ids.count)
+        last = ids[end - 1]
     }
 }
