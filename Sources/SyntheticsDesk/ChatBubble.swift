@@ -130,7 +130,7 @@ private struct MediaView: View {
     // Leave room for the name, the file's own line, transcript padding and the
     // previous message. Reserve the same space before and after the async download:
     // growing a row under a bottom anchor scrolls the history away.
-    private var thumbnailHeight: CGFloat { min(240, max(36, viewportHeight - 150)) }
+    private var thumbnailHeight: CGFloat { min(240, max(36, viewportHeight - 146)) }
     private var isImage: Bool { ["image/png", "image/jpeg"].contains(media.mime) }
 
     // Every loaded row exists at once, so a picture waits until it is within a screen of being seen.

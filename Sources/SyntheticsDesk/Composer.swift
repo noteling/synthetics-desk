@@ -2,9 +2,25 @@ import DeskCore
 import SwiftUI
 
 struct MessageBody: View {
+    private final class Rendered { let text: AttributedString; init(_ text: AttributedString) { self.text = text } }
+    @MainActor private static let cache = {
+        let cache = NSCache<NSString, Rendered>()
+        cache.countLimit = 300
+        return cache
+    }()
+
     let text: String
+
+    /// A message never changes, so it is read once, not each time the chat is drawn.
+    private var rendered: AttributedString {
+        if let known = Self.cache.object(forKey: text as NSString) { return known.text }
+        let new = Rendered(Markdown.render(text))
+        Self.cache.setObject(new, forKey: text as NSString)
+        return new.text
+    }
+
     var body: some View {
-        Text(Markdown.render(text)).font(DeskStyle.text).lineSpacing(3).textSelection(.enabled)
+        Text(rendered).font(DeskStyle.text).lineSpacing(3).textSelection(.enabled)
     }
 }
 

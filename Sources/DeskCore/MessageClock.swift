@@ -1,5 +1,16 @@
 import Foundation
 
+/// Making a formatter or reading a date takes longer than using it, and every row does both each time
+/// the chat is drawn. These classes are safe to share between threads, and NSCache drops old entries itself.
+private enum ClockCache {
+    nonisolated(unsafe) static let formatters = NSCache<NSString, DateFormatter>()
+    nonisolated(unsafe) static let dates = {
+        let cache = NSCache<NSString, NSDate>()
+        cache.countLimit = 2000
+        return cache
+    }()
+}
+
 /// When a message was written, in the reader's own time zone and language.
 public struct MessageClock {
     private let calendar: Calendar
@@ -11,9 +22,12 @@ public struct MessageClock {
     }
 
     static func date(_ raw: String) -> Date? {
+        if let known = ClockCache.dates.object(forKey: raw as NSString) { return known as Date }
         let parser = ISO8601DateFormatter()
         if raw.contains(".") { parser.formatOptions.insert(.withFractionalSeconds) }
-        return parser.date(from: raw)
+        guard let date = parser.date(from: raw) else { return nil }
+        ClockCache.dates.setObject(date as NSDate, forKey: raw as NSString)
+        return date
     }
 
     /// Whether a message follows the one before closely enough to share its name and time.
@@ -52,11 +66,14 @@ public struct MessageClock {
     }
 
     private func format(_ date: Date, _ template: String) -> String {
+        let key = "\(calendar.identifier) \(calendar.timeZone.identifier) \(locale.identifier) \(template)" as NSString
+        if let known = ClockCache.formatters.object(forKey: key) { return known.string(from: date) }
         let formatter = DateFormatter()
         formatter.calendar = calendar
         formatter.timeZone = calendar.timeZone
         formatter.locale = locale
         formatter.setLocalizedDateFormatFromTemplate(template)
+        ClockCache.formatters.setObject(formatter, forKey: key)
         return formatter.string(from: date)
     }
 }
