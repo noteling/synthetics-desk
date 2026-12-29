@@ -25,6 +25,20 @@ private func snapshot(_ team: String) throws -> Inbox {
     #expect(rows.first?.usage(in: eastern) == "Runs and usage unavailable")
 }
 
+/// Admin and Chat describe the same person in the same words.
+@Test func adminSaysWhatChatSays() throws {
+    let person = try JSONDecoder().decode(ChatEmployee.self, from: Data(#"{"id":"a","name":"Alex","route":"configured"}"#.utf8))
+    for (reason, health, words) in [("Worker down", "down", "Off · Not running"), ("Paused", "paused", "Partly off · Paused"),
+                                    ("Daily limit reached", "limit", "Partly off · Daily limit reached")] {
+        let inbox = try snapshot("""
+        [{"employee_id":"a","employee":"Alex","state":"blocked","reason":"\(reason)","health":"\(health)"}]
+        """)
+        let light = SidebarLights(inbox).light(for: person, at: .now)
+        #expect(inbox.teamRows?.first?.status == words)
+        #expect(light.words == words && light.label == words)
+    }
+}
+
 @Test func adminFallback() throws {
     for team in ["null", "[{}]", #"[{"employee_id":"b","employee":"Alex","state":"waiting"},{"employee_id":"b","employee":"Alex","state":"working"}]"#] {
         let inbox = try snapshot(team)
@@ -118,4 +132,7 @@ private func snapshot(_ team: String) throws -> Inbox {
     #expect(inbox.shelfWarning(for: "e") == "Questions may be incomplete")
     #expect(inbox.shelfWarning(for: "missing") == "Questions may be incomplete")
     #expect(try read("null", marker: "").shelfWarning(for: "a") == nil)
+    #expect(inbox.shelfNote(for: "a", name: "Alex") == "Can’t check whether Alex needs you right now")
+    #expect(inbox.shelfNote(for: "b", name: "Alex") == nil)
+    #expect(inbox.shelfNote(for: "d", name: "Dev") == "Dev’s requests don’t show here")
 }

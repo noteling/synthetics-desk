@@ -4,8 +4,8 @@ import Testing
 
 @MainActor @Test func quietRepliesOnlyOnArrival() async throws {
     let sample = try ChatSample.load()
-    let initial = try await Conversations.load(.start, from: nil) { try sample.read($0) }
-    let fresh = try await Conversations.load(.poll, from: initial) { path in
+    var chat = try await opened(sample)
+    let page = try await chat.refreshedHistory { path in
         let data = try sample.read(path)
         guard path.hasSuffix("/timeline") else { return data }
         var page = try JSONSerialization.jsonObject(with: data) as! [String: Any]
@@ -20,7 +20,8 @@ import Testing
         page["rows"] = rows
         return try JSONSerialization.data(withJSONObject: page)
     }
-    #expect(fresh.replyBadges == ["fresh"])
-    let reopened = try await Conversations.load(.employee("fern"), from: fresh) { try sample.read($0) }
-    #expect(reopened.replyBadges.isEmpty)
+    chat.replace(history: try #require(page))
+    #expect(chat.replyBadges == ["fresh"])
+    try chat.show("fern")
+    #expect(chat.replyBadges.isEmpty)
 }

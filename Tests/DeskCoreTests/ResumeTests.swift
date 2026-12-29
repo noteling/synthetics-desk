@@ -10,6 +10,7 @@ private let cookie = "desk=" + String(repeating: "ab", count: 32)
     var refusing = false
     func load() throws -> SavedSession? { if refusing { throw Refused() }; return saved }
     func save(_ session: SavedSession) throws { if refusing { throw Refused() }; saved = session }
+    func update(_ session: SavedSession) throws { if refusing { throw Refused() }; if saved != nil { saved = session } }
     func remove() throws { if refusing { throw Refused() }; saved = nil }
 }
 
@@ -44,7 +45,7 @@ private let cookie = "desk=" + String(repeating: "ab", count: 32)
     await first.openChat("one-code", port: "9898")
     #expect(first.chat != nil)
     #expect(server.requests.first?.httpBody == Data("code=one%2Dcode&keep=1".utf8))
-    #expect(store.saved == SavedSession(cookie: cookie, port: 9898))
+    #expect(store.saved?.cookie == cookie && store.saved?.port == 9898)
 
     server.requests = []
     let second = DeskSession(store: store, send: server.send)
@@ -110,7 +111,7 @@ private let cookie = "desk=" + String(repeating: "ab", count: 32)
     let desk = DeskSession(store: store, send: server.send)
     await desk.resume()
     #expect(!desk.paired && store.saved == nil)
-    #expect(desk.message == "Your Desk session ended. Run Start Desk again to get a new code.")
+    #expect(desk.message == "Your Desk session ended. Choose Connect to use Desk again.")
 }
 
 @MainActor @Test func disconnectForgetsHereAndOnTheServer() async {
@@ -139,10 +140,10 @@ private let cookie = "desk=" + String(repeating: "ab", count: 32)
     store.refusing = true
     let desk = DeskSession(store: store, send: server.send)
     await desk.resume()
-    #expect(desk.message == "Desk couldn’t read its saved connection. Connect with a new code.")
+    #expect(desk.message == "Desk couldn’t read its saved connection. Choose Connect.")
     await desk.openChat("code", port: "8766")
     #expect(desk.chat != nil)
-    #expect(desk.message == "Connected, but Desk couldn’t save this connection. You’ll need a new code after you quit.")
+    #expect(desk.message == "Connected, but Desk couldn’t save this connection. You’ll need to choose Connect again after you quit.")
     desk.disconnect()
     #expect(!desk.paired)
     #expect(desk.message?.hasPrefix("Disconnected, but Desk couldn’t remove") == true)

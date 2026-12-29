@@ -22,6 +22,16 @@ private func caret(_ offset: Int) -> NSRange { NSRange(location: offset, length:
     #expect(Markdown.enter("```\n- a", selection: caret(7)) == .replace(caret(7), "\n", caret(8)))
 }
 
+@Test func commandReturnAlwaysSends() {
+    for text in ["Send", "1. one\n2. two", "- item", "1. ", "```\ncode"] {
+        let end = caret(text.utf16.count)
+        #expect(Markdown.enter(text, selection: end, command: true) == .send)
+    }
+    // Return alone still continues the list; an input method keeps its own Return.
+    #expect(Markdown.enter("1. one", selection: caret(6)) == .replace(caret(6), "\n2. ", caret(10)))
+    #expect(Markdown.enter("1. one", selection: caret(6), command: true, marked: true) == .inputMethod)
+}
+
 @Test func inlineEdits() {
     let range = NSRange(location: 2, length: 3)
     #expect(Markdown.wrap("🐦abc", selection: range, marker: "**") ==

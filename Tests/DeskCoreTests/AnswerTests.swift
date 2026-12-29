@@ -123,7 +123,7 @@ import Testing
     server.body = Data(#"{"error":"approval_required"}"#.utf8)
     await desk.open(row)
     #expect(desk.editor == nil)
-    #expect(desk.message?.contains("web") == true)
+    #expect(desk.message?.contains("Otherwise it won’t be done") == true)
     server.status = 401
     await desk.open(row)
     #expect(!desk.paired)
@@ -164,7 +164,7 @@ import Testing
     server.status = 401
     await desk.answer(editor, "Monday")
     #expect(!desk.paired && desk.editor == nil && desk.inbox == nil)
-    #expect(desk.message == "Your Desk session ended. Run Start Desk again to get a new code.")
+    #expect(desk.message == "Your Desk session ended. Choose Connect to use Desk again.")
 }
 
 @Test func rejectUnsafeRoutes() throws {
@@ -430,17 +430,17 @@ import Testing
     }
 }
 
-@MainActor @Test func approvalRoute() async throws {
+@MainActor @Test func approvalSaysWhereToReply() async throws {
     let server = try cardFixture([("south","ash")])
     let desk = await server.connect()
     let row = try #require(desk.inbox?.needs_you.first)
     server.status = 409
     server.body = Data(#"{"error":"approval_required"}"#.utf8)
     await desk.open(row)
-    #expect(desk.approvalURL?.absoluteString == "http://127.0.0.1:8766/q/south/" + row.ref.id)
+    #expect(desk.message == "This needs your approval, which Desk can’t give yet. If this employee also messages you in another app, such as Telegram, reply there. Otherwise it won’t be done.")
     #expect(desk.editor == nil)
     desk.disconnect()
-    #expect(desk.approvalURL == nil)
+    #expect(desk.message != Reply.approvalRequired.description)
 }
 
 @MainActor @Test func independentPinRead() async throws {
@@ -601,7 +601,7 @@ func approvalSnapshot(_ change: String) async throws {
     server.body = Data(#"{"error":"approval_required"}"#.utf8)
     await desk.open(row)
     await desk.pollPins()
-    #expect(desk.approvalURL != nil && desk.message == Reply.approvalRequired.description)
+    #expect(desk.message?.contains("Otherwise it won’t be done") == true)
 
     switch change {
     case "readonly": try markReadOnly(server, incomplete: false)
@@ -615,11 +615,11 @@ func approvalSnapshot(_ change: String) async throws {
     default: server.inboxStatus = 503
     }
     await desk.pollPins()
-    #expect(desk.approvalURL == nil && desk.message == nil)
+    #expect(desk.message == nil)
     server.snapshot = original
     server.inboxStatus = 200
     await desk.pollPins()
-    #expect(desk.approvalURL == nil && desk.message == nil)
+    #expect(desk.message == nil)
     #expect(server.calls.count == 1)
 }
 
@@ -630,9 +630,9 @@ func approvalSnapshot(_ change: String) async throws {
     server.status = 409
     server.body = Data(#"{"error":"approval_required"}"#.utf8)
     await desk.open(row)
-    try #require(desk.approvalURL != nil && desk.message != nil)
+    #expect(desk.message == Reply.approvalRequired.description)
     try markReadOnly(server, incomplete: false)
     await desk.pollPins()
     #expect(desk.inbox?.needs_you.first?.readOnly == true)
-    #expect(desk.message == nil || desk.approvalURL == nil)
+    #expect(desk.message == nil)
 }

@@ -9,7 +9,7 @@ public struct QuestionPin: Identifiable {
     }
 
     public let id: ID
-    let employee: String
+    public let employee: String
     // No fresh binding: keep the placeholder, not the previous content.
     public fileprivate(set) var item: Item?
 }
@@ -32,6 +32,10 @@ struct PinBoard {
     mutating func update(_ inbox: Inbox?) {
         for index in rows.indices { rows[index].item = nil }
         guard let inbox else { return }
+        // A person read in full who no longer lists it: answered or withdrawn, not unavailable.
+        let read = Set(inbox.team?.members?.filter { $0.questions_state == "ok" }.map(\.employee_id) ?? [])
+        let listed = Set((inbox.needs_you + inbox.you_could).map(QuestionPin.ID.init))
+        rows.removeAll { read.contains($0.employee) && !listed.contains($0.id) }
         let targets = Dictionary(grouping: inbox.needs_you + inbox.you_could, by: QuestionPin.ID.init)
         var indices = Dictionary(uniqueKeysWithValues: rows.indices.map { (rows[$0].id, $0) })
         for row in inbox.needs_you {

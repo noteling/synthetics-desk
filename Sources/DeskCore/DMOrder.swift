@@ -2,11 +2,11 @@ import Foundation
 import SwiftUI
 
 /// Keep unloaded pages in their saved slots. Only the current roster supplies rows.
-public struct DMOrder {
+public struct DMOrder<Person: Identifiable> where Person.ID == String {
     private let ids: [String]
-    public let people: [ChatEmployee]
+    public let people: [Person]
 
-    public init(_ roster: [ChatEmployee], saved: Data) {
+    public init(_ roster: [Person], saved: Data) {
         let previous = (try? JSONDecoder().decode([String].self, from: saved)) ?? []
         var seen = Set<String>()
         let order = (previous + roster.map(\.id)).filter { seen.insert($0).inserted }

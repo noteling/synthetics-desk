@@ -26,6 +26,18 @@ private func roster(_ marker: String) throws -> [ChatEmployee] {
     #expect(dots.unread.isEmpty)
 }
 
+/// Old replies are already there at the first load after an update. Nothing about them is new.
+@Test func oldRepliesHaveNoDot() throws {
+    var dots = ReplyDots()
+    for _ in 1...2 { // first load, then a refresh
+        dots.refresh(try roster("\"old\""))
+        #expect(dots.unread.isEmpty)
+    }
+    dots.viewed("one", reply: "old", active: true, visible: true) // opening the chat
+    dots.refresh(try roster("\"old\""))
+    #expect(dots.unread.isEmpty)
+}
+
 @Test func foregroundExactReply() throws {
     var dots = ReplyDots()
     dots.refresh(try roster("\"old\""))
@@ -39,6 +51,21 @@ private func roster(_ marker: String) throws -> [ChatEmployee] {
     dots.viewed("one", reply: "new", active: true, visible: true)
     dots.refresh(try roster("\"new\""))
     #expect(dots.unread.isEmpty)
+}
+
+@Test func replyReadBeforeTheListKnowsIt() throws {
+    var dots = ReplyDots()
+    dots.refresh(try roster("\"old\""))
+    dots.viewed("one", reply: "second", earlier: ["old", "first"], active: true, visible: true)
+    for marker in ["first", "second"] {
+        dots.refresh(try roster("\"\(marker)\""))
+        #expect(dots.unread.isEmpty)
+    }
+    dots.refresh(try roster("\"third\""))
+    #expect(dots.unread == ["one"])
+    dots.viewed("one", reply: "third", active: false, visible: true)
+    dots.refresh(try roster("\"third\""))
+    #expect(dots.unread == ["one"])
 }
 
 @MainActor @Test func sessionDotIsolation() async throws {

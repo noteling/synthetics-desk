@@ -3,6 +3,14 @@ import Foundation
 public enum ChatError: Error {
     case expired, disabled, missing, restart, unavailable, invalid
 
+    /// The desk answered, and not with a list Desk may show. An ended session is handled on its own.
+    var refused: Bool {
+        switch self {
+        case .disabled, .missing, .restart, .invalid: true
+        case .expired, .unavailable: false
+        }
+    }
+
     init(status: Int) {
         self = switch status {
         case 401: .expired
@@ -15,7 +23,7 @@ public enum ChatError: Error {
 
     public var description: String {
         switch self {
-        case .expired: "Your Desk session ended. Run Start Desk again to get a new code."
+        case .expired: "Your Desk session ended. Choose Connect to use Desk again."
         case .disabled: "Chat is disabled."
         case .missing: "Conversation unavailable."
         case .restart: "History changed. Reopen this list."
@@ -36,8 +44,10 @@ public struct ChatEmployee: Decodable, Identifiable, Equatable {
     }
     private let processing: Processing?
 
+    /// "Typing" only once this person has started on the message. Until then it's just waiting for them.
     public func typing(at now: Date) -> String? {
-        guard let processing, ["queued", "running"].contains(processing.state) else { return nil }
+        if processing?.state == "queued" { return "Waiting for " + name }
+        guard processing?.state == "running" else { return nil }
         let label = name + " is typing…"
         guard let minutes = runningMinutes(at: now) else { return label }
         return label + " · working for \(minutes)m"
@@ -78,8 +88,17 @@ public struct ChatMessage: Decodable, Identifiable, Equatable {
     public let receipt: Receipt
     public let parent: String?
     public let request_id: UUID?
+    /// The request this row answered, for an answer given on its card.
+    public internal(set) var answered: Answered?
     public private(set) var display_ack: Bool?
     private(set) var attachments: MediaList?
+    public struct Answered: Decodable, Equatable {
+        let title: String
+        let done: Bool
+        public var line: String { (done ? "Marked done: " : "Answer to: ") + title }
+    }
+    /// The service writes "Done" for a press without a note, which the line above it already says.
+    public var words: String { answered?.done == true && text == "Done" ? "" : text }
     public var media: Media? { attachments?.item }
     public var mediaUnavailable: Bool { attachments?.unavailable == true }
     public var requiresDisplay: Bool {
@@ -115,7 +134,12 @@ public struct ChatPage<Row: Identifiable & Decodable> where Row.ID == String {
         }
         let fresh = Set(page.rows.map(\.id))
         rows = page.rows + rows.filter { !fresh.contains($0.id) }
+        // A chat left open for days: drop what polling piled up and start again from the newest page.
+        // Not once an older page was fetched, which would take away what he is reading.
+        if pageCount == 1, rows.count > Self.piled { self = page }
     }
+
+    static var piled: Int { 500 }
 
     private(set) var pageCount = 0
     private var seen = Set<String>()

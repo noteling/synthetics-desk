@@ -1,6 +1,6 @@
 import Foundation
 
-public enum DeskSection { case chat, admin }
+public enum DeskSection { case chat, admin, settings }
 
 public struct Conversations {
     public var section: DeskSection = .chat
@@ -14,6 +14,9 @@ public struct Conversations {
     mutating func markRemoved(_ row: ChatMessage) {
         history?.markRemoved(row)
     }
+
+    // Chats opened earlier in this session. Memory only; gone with the session.
+    private var visited = [String: ChatPage<ChatMessage>]()
 
     private let source: ChatSample?
     private var sample: ChatSample {
@@ -51,8 +54,54 @@ public enum ChatRead: Equatable {
     case moreEmployees, moreHistory
 }
 
+// People and messages are read separately: with several employees the list takes
+// seconds, and neither a click nor a new message may wait for it.
 extension Conversations {
     typealias Read = @MainActor (String) async throws -> Data
+    typealias People = ChatPage<ChatEmployee>
+    typealias History = ChatPage<ChatMessage>
+
+    init(people: People, replacing previous: Self?) {
+        self.init(employees: people)
+        let kept = previous?.employee.flatMap { old in people.rows.first { $0.id == old.id } }
+        employee = kept ?? people.rows.first
+        // Keep showing what was loaded until the fresh first page arrives.
+        if kept != nil { history = previous?.history }
+    }
+
+    /// Select at once. An already loaded chat shows while its refresh runs;
+    /// otherwise history stays nil, which means loading, never "no messages".
+    mutating func show(_ id: String) throws {
+        guard let next = employees.rows.first(where: { $0.id == id }) else { throw ChatError.invalid }
+        if let employee { visited[employee.id] = history }
+        employee = next
+        replyBadges.removeAll()
+        history = visited[id]
+    }
+
+    mutating func replace(history page: History) {
+        if let history {
+            let existing = Set(history.rows.map(\.id))
+            replyBadges = Set(page.rows.compactMap { row in
+                guard row.direction == .employee, row.kind == .message,
+                      !existing.contains(row.id) || replyBadges.contains(row.id) else { return nil }
+                return row.id
+            })
+        }
+        history = page
+    }
+
+    mutating func replace(people page: People) throws {
+        if let employee {
+            guard let updated = page.rows.first(where: { $0.id == employee.id }) else { throw ChatError.restart }
+            self.employee = updated
+        } else {
+            employee = page.rows.first
+        }
+        let ids = Set(page.rows.map(\.id))
+        visited = visited.filter { ids.contains($0.key) }
+        employees = page
+    }
 
     @MainActor private static func first<R>(_ path: String, _ read: Read) async throws -> ChatPage<R> {
         let data = try await read(path)
@@ -67,68 +116,45 @@ extension Conversations {
         return next
     }
 
-    @MainActor private static func refreshed<R>(_ current: ChatPage<R>, _ read: Read) async throws -> ChatPage<R> {
-        var fresh: ChatPage<R> = try await first(current.path, read)
+    @MainActor static func people(using read: Read) async throws -> People {
+        try await first("/api/v1/chat/employees", read)
+    }
+
+    // Replace the loaded roster, not just page one: idle removes
+    // processing, and employee order can change between snapshots.
+    @MainActor func refreshedPeople(using read: Read) async throws -> People {
+        var roster: People = try await Self.first(employees.path, read)
+        while roster.pageCount < employees.pageCount && roster.older != nil {
+            roster = try await Self.more(roster, read)
+        }
+        return roster
+    }
+
+    @MainActor func morePeople(using read: Read) async throws -> People {
+        try await Self.more(employees, read)
+    }
+
+    @MainActor func olderHistory(using read: Read) async throws -> History? {
+        guard let history else { return nil }
+        return try await Self.more(history, read)
+    }
+
+    /// From the first page when nothing is loaded yet or `fresh` is asked for.
+    @MainActor func refreshedHistory(fresh: Bool = false, using read: Read) async throws -> History? {
+        guard let employee else { return nil }
+        var page: History = try await Self.first("/api/v1/chat/\(employee.id)/timeline", read)
+        guard !fresh, let current = history else { return page }
         // After a burst, bridge to the old newest row rather than silently
         // skipping messages. Bound background work; restart on a large gap.
         if let anchor = current.rows.first?.id {
             for _ in 0..<3 {
-                guard fresh.older != nil, !fresh.rows.contains(where: { $0.id == anchor }) else { break }
-                fresh = try await more(fresh, read)
+                guard page.older != nil, !page.rows.contains(where: { $0.id == anchor }) else { break }
+                page = try await Self.more(page, read)
             }
-            if !fresh.rows.contains(where: { $0.id == anchor }) { return fresh }
+            if !page.rows.contains(where: { $0.id == anchor }) { return page }
         }
         var result = current
-        result.refresh(fresh)
+        result.refresh(page)
         return result
-    }
-
-    @MainActor static func load(_ action: ChatRead, from previous: Self?, using read: Read) async throws -> Self {
-        if action == .start {
-            let employees: ChatPage<ChatEmployee> = try await first("/api/v1/chat/employees", read)
-            let initial = Self(employees: employees)
-            guard let person = employees.rows.first else { return initial }
-            return try await load(.employee(person.id), from: initial, using: read)
-        }
-        guard var next = previous else { throw ChatError.invalid }
-        switch action {
-        case .employee(let id):
-            guard let person = next.employees.rows.first(where: { $0.id == id }) else { throw ChatError.invalid }
-            next.employee = person
-            next.replyBadges.removeAll()
-            next.history = try await first("/api/v1/chat/\(id)/timeline", read)
-        case .poll:
-            if let history = next.history {
-                let page = try await refreshed(history, read)
-                let existing = Set(history.rows.map(\.id))
-                next.replyBadges = Set(page.rows.compactMap { row in
-                    guard row.direction == .employee, row.kind == .message,
-                          !existing.contains(row.id) || next.replyBadges.contains(row.id) else { return nil }
-                    return row.id
-                })
-                next.history = page
-            }
-            // Replace the loaded roster, not just page one: idle removes
-            // processing, and employee order can change between snapshots.
-            var roster: ChatPage<ChatEmployee> = try await first(next.employees.path, read)
-            while roster.pageCount < next.employees.pageCount && roster.older != nil {
-                roster = try await more(roster, read)
-            }
-            next.employees = roster
-            if let selected = next.employee {
-                guard let updated = roster.rows.first(where: { $0.id == selected.id }) else {
-                    throw ChatError.restart
-                }
-                next.employee = updated
-            } else if let first = roster.rows.first {
-                return try await load(.employee(first.id), from: next, using: read)
-            }
-        case .moreEmployees:
-            next.employees = try await more(next.employees, read)
-        case .moreHistory:
-            if let page = next.history { next.history = try await more(page, read) }
-        case .start: throw ChatError.invalid
-        }
-        return next
     }
 }

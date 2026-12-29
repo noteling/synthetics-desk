@@ -2,9 +2,25 @@ import DeskCore
 import SwiftUI
 
 struct MessageBody: View {
+    private final class Rendered { let text: AttributedString; init(_ text: AttributedString) { self.text = text } }
+    @MainActor private static let cache = {
+        let cache = NSCache<NSString, Rendered>()
+        cache.countLimit = 300
+        return cache
+    }()
+
     let text: String
+
+    /// A message never changes, so it is read once, not each time the chat is drawn.
+    private var rendered: AttributedString {
+        if let known = Self.cache.object(forKey: text as NSString) { return known.text }
+        let new = Rendered(Markdown.render(text))
+        Self.cache.setObject(new, forKey: text as NSString)
+        return new.text
+    }
+
     var body: some View {
-        Text(Markdown.render(text)).textSelection(.enabled)
+        Text(rendered).font(DeskStyle.text).lineSpacing(3).textSelection(.enabled)
     }
 }
 
@@ -44,6 +60,11 @@ final class DraftView: NSTextView {
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        // AppKit offers Command combinations here first, and may never call keyDown for them.
+        if window?.firstResponder === self, modifiers == .command, Self.isReturn(event), !hasMarkedText() {
+            enter(event)
+            return true
+        }
         if window?.firstResponder === self, !hasMarkedText(), modifiers == .command,
            let key = event.charactersIgnoringModifiers, key == "b" || key == "i" {
             apply(Markdown.wrap(string, selection: selectedRange(), marker: key == "b" ? "**" : "*"))
@@ -53,9 +74,16 @@ final class DraftView: NSTextView {
     }
 
     override func keyDown(with event: NSEvent) {
-        guard event.keyCode == 36 || event.keyCode == 76 else { return super.keyDown(with: event) }
+        guard Self.isReturn(event) else { return super.keyDown(with: event) }
+        enter(event)
+    }
+
+    private static func isReturn(_ event: NSEvent) -> Bool { event.keyCode == 36 || event.keyCode == 76 }
+
+    private func enter(_ event: NSEvent) {
         let action = Markdown.enter(string, selection: selectedRange(),
-                                    shift: event.modifierFlags.contains(.shift), marked: hasMarkedText())
+                                    shift: event.modifierFlags.contains(.shift),
+                                    command: event.modifierFlags.contains(.command), marked: hasMarkedText())
         if action == .inputMethod { return super.keyDown(with: event) }
         apply(action)
     }
@@ -71,8 +99,10 @@ struct Composer: NSViewRepresentable {
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
+        scroll.drawsBackground = false
         let view = DraftView()
         view.isRichText = false
+        view.drawsBackground = false
         view.allowsUndo = true
         view.isAutomaticQuoteSubstitutionEnabled = false
         view.isAutomaticDashSubstitutionEnabled = false
@@ -107,6 +137,6 @@ struct Composer: NSViewRepresentable {
         let size = NSSize(width: max(1, width - 34), height: CGFloat.greatestFiniteMagnitude)
         let bounds = (text + " " as NSString).boundingRect(with: size,
             options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: NSFont.systemFont(ofSize: 14)])
-        return CGSize(width: width, height: max(88, min(maximum, ceil(bounds.height) + 18)))
+        return CGSize(width: width, height: max(34, min(maximum, ceil(bounds.height) + 18)))
     }
 }

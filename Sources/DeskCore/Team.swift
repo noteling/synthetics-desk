@@ -17,6 +17,7 @@ struct TeamSnapshot: Decodable {
         let health, reason, next_check, questions_state: String?
         let needs_count: Int?
         let today: Today?
+        let fixes: Fixes?
     }
 
     struct Today: Decodable {
@@ -90,10 +91,13 @@ public struct TeamRow: Identifiable {
         switch member.state {
         case "working": return "Working"
         case "blocked":
-            if let reason = member.reason, ["Waiting on you", "Worker down", "Paused", "Daily limit reached"].contains(reason) {
-                return "Blocked · \(reason)"
+            // The same words as the light in Chat.
+            switch member.reason {
+            case "Worker down": return "Off · Not running"
+            case "Paused", "Daily limit reached": return "Partly off · " + member.reason!
+            case "Waiting on you": return "Blocked · Waiting on you"
+            default: return "Blocked"
             }
-            return "Blocked"
         case "waiting":
             if let wake = member.next_check, let label = local(wake, in: zone, style: .wake) {
                 return "Waiting · Next check \(label)"

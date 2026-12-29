@@ -6,12 +6,15 @@ import Testing
     let now = Date(timeIntervalSince1970: 720)
     for (health, state, processing, question, expected) in [
         ("down", "working", "queued", "mine", "Needs you · Waiting on your answer"),
-        ("down", "working", "running", "ok", "Off · Worker down"),
+        ("down", "working", "running", "ok", "Off · Not running"),
         ("retired", "waiting", "", "ok", "Off · Retired"),
         ("paused", "working", "queued", "ok", "Partly off · Paused"),
         ("limit", "waiting", "", "ok", "Partly off · Daily limit reached"),
         ("quarantine", "working", "", "ok", "Partly off · Routine quarantined"),
-        ("route", "waiting", "", "ok", "Partly off · Channel failure"),
+        ("route", "waiting", "", "ok", "Free · Idle"),
+        ("route", "working", "", "ok", "Busy · Working"),
+        ("up", "waiting", "", "not_shared", "Free · Idle · Questions not shared"),
+        ("up", "waiting", "", "refused", "Status unavailable"),
         ("up", "waiting", "running", "ok", "Busy · Working for 12m"),
         ("up", "waiting", "queued", "ok", "Busy · Queued"),
         ("up", "working", "", "ok", "Busy · Working"),

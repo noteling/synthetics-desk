@@ -8,12 +8,13 @@ struct EmployeeSidebar: View {
     @State private var sampleOrder = Data()
     let selected: String?
     let more: Bool
-    let inbox: Inbox?
+    let light: (ChatEmployee) -> EmployeeLight
+    let statusAge: String?
     let unread: Set<String>
     let pins: (String) -> Int
+    var unsent = Set<String>()
     let navigate: (ChatRead) -> Void
 
-    @State private var showKey = false
     @State private var query = ""
     @FocusState private var searching: Bool
 
@@ -24,102 +25,85 @@ struct EmployeeSidebar: View {
     }
 
     var body: some View {
-        let lights = SidebarLights(inbox)
         let preference = sample ? $sampleOrder : $saved
         let order = DMOrder(people, saved: preference.wrappedValue)
         let directory = EmployeeDirectory(order.people, query: query, more: more, unread: unread)
         VStack(spacing: 0) {
-            HStack {
-                TextField("Find employee", text: $query)
-                    .textFieldStyle(.roundedBorder)
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundStyle(DeskStyle.quiet)
+                TextField("Find someone", text: $query)
+                    .textFieldStyle(.plain)
                     .focused($searching)
                     .onSubmit { if let id = directory.jump { choose(id) } }
                     .onExitCommand { query = ""; searching = false }
                 Button("⌘K") { searching = true }
+                    .buttonStyle(.plain).foregroundStyle(DeskStyle.quiet)
                     .keyboardShortcut("k", modifiers: .command)
-                    .help("Find employee by name")
-                    .accessibilityLabel("Find employee")
-            }.padding(.horizontal, 16).padding(.vertical, 8)
+                    .help("Find someone by name")
+                    .accessibilityLabel("Find someone")
+            }
+            .font(.system(size: 13))
+            .padding(.horizontal, 8).frame(height: 30)
+            .background(DeskStyle.box, in: RoundedRectangle(cornerRadius: 8))
+            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(DeskStyle.line) }
+            .padding(.horizontal, 12).padding(.top, 44).padding(.bottom, 4) // Below the window's buttons.
             List(selection: Binding(get: { selected }, set: { if let id = $0 { choose(id) } })) {
-                Section {
-                    ForEach(directory.rows) { row in
-                        HStack {
-                            let light = lights.light(for: row.person, at: .now)
-                            StatusLight(state: light.state)
-                                .accessibilityLabel(light.label)
-                                .help(light.label)
-                            VStack(alignment: .leading) {
-                                Text(row.person.name).fontWeight(row.unread ? .bold : .regular)
-                                if let detail = row.detail {
-                                    Text(detail).font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                            Spacer()
-                            if row.unread {
-                                Circle().fill(Color.accentColor).frame(width: 9, height: 9)
-                                    .accessibilityLabel("Unread replies").help("Unread replies")
-                            }
-                        }.padding(.vertical, 4).badge(pins(row.id)).tag(row.id)
-                        .moveDisabled(!query.isEmpty)
-                    }
-                    .onMove { offsets, destination in
-                        preference.wrappedValue = order.moving(offsets, to: destination)
-                    }
-                    if directory.rows.isEmpty {
-                        Text(more ? "No matches loaded" : "No matches · Try a shorter name.")
-                            .foregroundStyle(.secondary)
-                    }
-                    if more {
-                        Button("More employees") { navigate(.moreEmployees) }
-                    }
-                } header: {
-                    HStack {
-                        Text("Direct messages").font(.subheadline.weight(.semibold))
-                        Button { showKey.toggle() } label: {
-                            Image(systemName: "questionmark.circle")
-                        }
-                        .buttonStyle(.plain)
-                        .help("Employee status key")
-                        .accessibilityLabel("Employee status key")
-                        .popover(isPresented: $showKey) {
-                            VStack(alignment: .leading, spacing: 8) {
-                                ForEach(EmployeeLight.State.legend, id: \.self) { state in
-                                    HStack {
-                                        StatusLight(state: state).accessibilityHidden(true)
-                                        Text(state.rawValue)
-                                    }
-                                }
-                                Text("?  Status unavailable").font(.caption)
-                            }.font(.body).foregroundStyle(.primary).padding(16)
-                        }
-                    }
+                ForEach(directory.rows) { row in
+                    person(row).tag(row.id).moveDisabled(!query.isEmpty)
                 }
-            }.listStyle(.sidebar)
+                .onMove { offsets, destination in
+                    preference.wrappedValue = order.moving(offsets, to: destination)
+                }
+                if let statusAge {
+                    Text(statusAge).font(DeskStyle.small).foregroundStyle(DeskStyle.quiet)
+                }
+                if directory.rows.isEmpty {
+                    Text(more ? "No matches loaded" : "No matches · Try a shorter name.")
+                        .foregroundStyle(DeskStyle.quiet)
+                }
+                if more {
+                    Button("Show more people") { navigate(.moreEmployees) }
+                }
+            }.listStyle(.sidebar).scrollContentBackground(.hidden)
             .onChange(of: people.map(\.id), initial: true) {
                 if preference.wrappedValue != order.data { preference.wrappedValue = order.data }
             }
-        }.frame(width: 220)
-    }
-}
-
-private struct StatusLight: View {
-    let state: EmployeeLight.State
-
-    private var mark: (symbol: String, color: Color) {
-        switch state {
-        case .needs: ("exclamationmark.circle.fill", .red)
-        case .off: ("minus.circle.fill", .gray)
-        case .impaired: ("exclamationmark.triangle.fill", .orange)
-        case .busy: ("clock.fill", .yellow)
-        case .free: ("checkmark.circle.fill", .green)
-        case .unavailable: ("questionmark", .secondary)
         }
+        .frame(width: 220)
+        .background(DeskStyle.side, ignoresSafeAreaEdges: [])
     }
 
-    var body: some View {
-        Image(systemName: mark.symbol)
-            .font(.system(size: 14, weight: .semibold))
-            .foregroundStyle(mark.color)
-            .frame(width: 16)
+    private func person(_ row: EmployeeDirectory.Row) -> some View {
+        let light = self.light(row.person), waiting = pins(row.id)
+        return HStack(spacing: 10) {
+            Avatar(row.person, size: 28)
+                .overlay(alignment: .bottomTrailing) {
+                    if light.state != .needs {
+                        StatusMark(state: light.state).opacity(light.old ? 0.45 : 1)
+                            .padding(2).background(DeskStyle.side, in: Circle())
+                            .offset(x: 5, y: 5)
+                    }
+                }
+            VStack(alignment: .leading, spacing: 0) {
+                Text(row.person.name).font(.system(size: 14, weight: row.unread ? .bold : .regular)).lineLimit(1)
+                if let detail = row.detail {
+                    Text(detail).font(DeskStyle.small).foregroundStyle(DeskStyle.quiet).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+            if unsent.contains(row.id) {
+                Pill(text: "Not sent", back: DeskStyle.bad, front: DeskStyle.page)
+            } else if waiting > 0 {
+                Pill.needsYou(waiting)
+            }
+            if row.unread {
+                Circle().fill(Color.accentColor).frame(width: 9, height: 9)
+                    .accessibilityLabel("Unread replies").help("Unread replies")
+            }
+        }
+        .frame(height: 36)
+        .help(light.label)
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(light.label)
     }
 }

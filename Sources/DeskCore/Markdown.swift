@@ -6,9 +6,10 @@ public enum ComposerAction: Equatable {
 }
 
 public enum Markdown {
-    public static func enter(_ text: String, selection: NSRange, shift: Bool = false,
+    public static func enter(_ text: String, selection: NSRange, shift: Bool = false, command: Bool = false,
                              marked: Bool = false) -> ComposerAction {
         guard !marked, Range(selection, in: text) != nil else { return .inputMethod }
+        if command { return .send }
         func insert(_ value: String, into range: NSRange) -> ComposerAction {
             .replace(range, value, NSRange(location: range.location + value.utf16.count, length: 0))
         }
