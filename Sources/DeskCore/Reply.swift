@@ -63,7 +63,7 @@ extension Reply {
         case .pairAgain: ChatError.expired.description
         case .forbidden: "Authorization failed. Refresh or connect again."
         case .refresh: "Question unavailable. Refresh the inbox."
-        case .approvalRequired: "Approval required. Use the Answer Desk web page."
+        case .approvalRequired: "This needs your approval, which Desk can’t give. Reply where the employee sent it to you, for example in Telegram."
         case .conflict: "A different answer was submitted. Refresh the inbox."
         case .unconfirmed: "Receipt not confirmed. Retry sends the identical answer."
         }

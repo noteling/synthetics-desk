@@ -161,7 +161,8 @@ the question is closed: a read-only server can list a title without
 allowing access to its details. Refreshing after that refusal
 closes the editor; it does not confirm your answer.
 If that reload fails, refresh manually or connect again after expiry.
-Suggestions use the same review step before Yes/No. Approval requests must use the web desk.
+Suggestions use the same review step before Yes/No. Desk can't give approvals: reply
+where the employee sent the request, for example in Telegram.
 Finish or close one question before opening another or refreshing. If a
 receipt is uncertain, **Retry identical answer** resends the original bytes
 only on request. Discarding the retry does not recall a sent answer.

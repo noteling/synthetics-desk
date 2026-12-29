@@ -394,7 +394,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             inbox = try JSONDecoder().decode(Inbox.self, from: data).validated()
             statuses.update(inbox: inbox, at: started)
             pinsUnavailable = false
-            // Only an unchanged, uniquely writable row keeps the browser handoff.
+            // Only an unchanged, uniquely writable row keeps the note about its approval.
             if poll == nil || approvalItem.map({ inbox?.containsUniqueTarget($0) != true }) == true {
                 message = nil
             }
@@ -419,11 +419,8 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     public private(set) var editor: Editor?
     public private(set) var result: Reply?
 
+    /// The approval that `message` is about, so the message goes when the request does.
     private var approvalItem: Item?
-    public var approvalURL: URL? {
-        guard let item = approvalItem else { return nil }
-        return URL(string: origin + "/q/\(item.home)/\(item.ref.id)")
-    }
     public struct Recovery {
         public let home, answer: String
         /// It was sent, but nobody knows whether it arrived.

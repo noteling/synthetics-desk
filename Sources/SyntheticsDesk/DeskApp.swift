@@ -54,12 +54,7 @@ private struct DeskView: View {
                 Divider()
             }
             if let message = desk.message, sample == nil {
-                HStack {
-                    Text(message).foregroundStyle(.secondary)
-                    if message == Reply.approvalRequired.description, let url = desk.approvalURL {
-                        Link("Review in browser", destination: url)
-                    }
-                }.modifier(TopStrip())
+                HStack { Text(message).foregroundStyle(.secondary) }.modifier(TopStrip())
             }
             if let draft = desk.recovery {
                 HStack {
@@ -498,7 +493,7 @@ struct QuestionText: View {
                 }
             }
             if !item.canAnswer {
-                Text(verbatim: "Reply in Chat with " + item.employee + ". This won’t close the question. Use the web desk for approvals.")
+                Text(verbatim: "Reply in Chat with " + item.employee + ". This won’t close the question. Desk can’t give approvals: reply where they were sent to you, for example in Telegram.")
                     .font(.callout)
             }
         }

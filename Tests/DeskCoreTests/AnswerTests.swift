@@ -601,7 +601,7 @@ func approvalSnapshot(_ change: String) async throws {
     server.body = Data(#"{"error":"approval_required"}"#.utf8)
     await desk.open(row)
     await desk.pollPins()
-    #expect(desk.approvalURL != nil && desk.message == Reply.approvalRequired.description)
+    #expect(desk.message?.contains("Reply where the employee sent it to you") == true)
 
     switch change {
     case "readonly": try markReadOnly(server, incomplete: false)
@@ -615,11 +615,11 @@ func approvalSnapshot(_ change: String) async throws {
     default: server.inboxStatus = 503
     }
     await desk.pollPins()
-    #expect(desk.approvalURL == nil && desk.message == nil)
+    #expect(desk.message == nil)
     server.snapshot = original
     server.inboxStatus = 200
     await desk.pollPins()
-    #expect(desk.approvalURL == nil && desk.message == nil)
+    #expect(desk.message == nil)
     #expect(server.calls.count == 1)
 }
 

@@ -31,7 +31,7 @@ response. Preserve explicitly linked direct replies across transports.
   or employee; channel labels this row's provenance. UTC ISO timestamps.
   parent is a visible same-thread row ID or null. kind: message, question,
   approval or attachment. Show placeholders for media, never raw paths.
-  Questions stay in the inbox flow; approvals stay on the web.
+  Questions stay in the inbox flow; approvals are given where they were sent, never here.
   receipt: accepted (stored, not processed), pending, delivered (confirmed by
   route, not necessarily read), failed or unavailable. With no route, report
   unavailable, never delivered. Reading does not claim, ack or mark read.
@@ -119,8 +119,8 @@ Review loads the full question and pauses navigation and chat submission
 until closed. Yes/No insert editable text, never approve or send. Only a
 tracked answer receipt removes the pin and confirms submission. A refused
 POST (409) refreshes the inbox and keeps text to copy; an uncertain result
-allows identical manual retry. For browser-only approvals follow the local
-link (separate browser pairing may be needed). Ordinary messages never
+allows identical manual retry. For approvals reply where the
+employee sent the request, for example in Telegram. Ordinary messages never
 answer questions. New employee messages observed on active timeline refresh
 get a quiet inline badge until reopening; not a global unread count.
 Alert actions are fixture-only in AnswerTests; no OS notifications.

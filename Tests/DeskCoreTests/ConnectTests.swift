@@ -208,6 +208,24 @@ private actor Codes {
     #expect(await server.codes.asked == 2)
 }
 
+@MainActor @Test func anEndedSessionWaitsForAClick() async throws {
+    let polls: [(String, @MainActor (DeskSession) async -> Void)] = [
+        ("chat", { await $0.pollChat() }), ("people", { await $0.pollPeople() }),
+        ("requests", { await $0.pollPins() }), ("refresh", { await $0.refresh() })]
+    for (name, poll) in polls {
+        let server = Desk(), desk = server.open()
+        await desk.connect()
+        #expect(desk.paired, "\(name)")
+        server.status = 401
+        await poll(desk)
+        server.status = 200
+        // Time for a reconnect that something started on the side.
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!desk.paired && desk.message == "Your Desk session ended. Choose Connect to use Desk again.", "\(name)")
+        #expect(await server.codes.asked == 1, "\(name)")
+    }
+}
+
 @MainActor @Test func aFailedConnectSaysWhatToDo() async {
     for error in [ConnectFailure.setup, .command] {
         let desk = DeskSession(fetch: { throw error }) { _ in
