@@ -206,8 +206,9 @@ normal message field. Choose a nonempty regular file of any type up to
 10 MiB with a short, plain filename. No upload on selection.
 
 Desk checks PNG/JPEG, UTF-8 TXT/MD/CSV and PDF before declaring those
-types. Other files, including files that fail these local format checks,
-use application/octet-stream. They show a name and size, never an inline
+types, by the service's own rules: one frame per picture, a PDF version
+like 1.7, no marks that change the reading direction in text. Other files,
+including files that fail these local format checks, use application/octet-stream. They show a name and size, never an inline
 preview. Generic files require a server supporting that MIME. A server
 refusal is final for that send; Desk never retries under a different type.
 

@@ -62,6 +62,43 @@ private func picture(_ width: Int, _ height: Int, _ type: String = "public.png")
     }
 }
 
+private func frames(_ count: Int) throws -> Data {
+    let one = try #require(CGImageSourceCreateWithData(try picture(4, 4) as CFData, nil))
+    let data = NSMutableData()
+    let dst = try #require(CGImageDestinationCreateWithData(data, "public.png" as CFString, count, nil))
+    for _ in 0..<count { CGImageDestinationAddImageFromSource(dst, one, 0, nil) }
+    try #require(CGImageDestinationFinalize(dst))
+    return data as Data
+}
+
+/// The service refuses these under their own type, so they must go as a plain file, or they can't be sent at all.
+@Test func whatTheServiceWouldRefuse() throws {
+    let generic = "application/octet-stream"
+    #expect(check("still.png", try frames(1)) == "image/png")
+    #expect(check("animated.png", try frames(2)) == generic)
+    for mark in ["\u{61C}", "\u{200E}", "\u{200F}", "\u{202A}", "\u{202E}", "\u{2066}", "\u{2069}"] {
+        #expect(check("x.md", Data("a\(mark)b".utf8)) == generic, "\(mark.unicodeScalars.first!.value)")
+    }
+    for near in ["\u{61B}", "\u{200D}", "\u{2010}", "\u{2029}", "\u{202F}", "\u{2065}", "\u{206A}", "👩‍💻 مرحبا"] {
+        #expect(check("x.md", Data("a\(near)b".utf8)) == "text/markdown")
+    }
+    for head in ["%PDF-\n", "%PDF-17\n", "%PDF-1.\n", "%PDF-1.77\n", "%PDF-1.7x"] {
+        #expect(check("x.pdf", Data((head + "%%EOF").utf8)) == generic, "\(head)")
+    }
+    for head in ["%PDF-1.7\r", "%PDF-2.0 ", "%PDF-1.4\n"] {
+        #expect(check("x.pdf", Data((head + "%%EOF").utf8)) == "application/pdf", "\(head)")
+    }
+}
+
+/// An employee's picture isn't held to the single-frame rule for uploads, so it must still open here.
+@Test func animatedPictureStillArrives() throws {
+    let file = try DraftFile(name: "a.png", bytes: try frames(2), declared: "image/png")
+    #expect(file.mime == "image/png")
+    #expect(try DraftFile(name: "a.png", bytes: Data("ok".utf8), declared: "image/png").mime != "image/png")
+    #expect(try DraftFile(name: "a.png", bytes: try frames(1), declared: "application/octet-stream").mime
+            == "application/octet-stream")
+}
+
 @Test func intakeSnapshot() throws {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)

@@ -41,10 +41,11 @@ public struct DraftFile: Sendable {
     static let generic = "application/octet-stream"
 
     public init(name: String, bytes: Data) throws {
-        try self.init(name: name, bytes: bytes, opaque: false)
+        try self.init(name: name, bytes: bytes, declared: nil)
     }
 
-    init(name: String, bytes: Data, opaque: Bool) throws {
+    /// `declared` is the type the service gave for a file being downloaded; nil for a file to send.
+    init(name: String, bytes: Data, declared: String?) throws {
         guard !bytes.isEmpty else { throw Refusal("This file is empty.") }
         guard bytes.count <= Self.limit else { throw Refusal(Self.tooLarge) }
         guard Self.safe(name) else {
@@ -53,10 +54,12 @@ public struct DraftFile: Sendable {
         self.name = name
         self.bytes = bytes
         // A generic download stays opaque even if it looks like a known type.
-        mime = opaque ? Self.generic : Self.classify(name, bytes)
+        mime = declared == Self.generic ? Self.generic : Self.classify(name, bytes, sending: declared == nil)
     }
 
-    private static func classify(_ name: String, _ bytes: Data) -> String {
+    /// Name a known type only when the service will accept it: it refuses a wrong one instead of taking it as a plain
+    /// file. Same rules as synthetics/desk_content.py.
+    private static func classify(_ name: String, _ bytes: Data, sending: Bool) -> String {
         let ext = (name as NSString).pathExtension.lowercased()
         switch ext {
         case "txt", "md", "csv":
@@ -68,12 +71,15 @@ public struct DraftFile: Sendable {
         case "pdf":
             // Opaque download only. Check envelope, not document structure.
             let end = bytes.reversed().drop(while: { [9,10,12,13,32].contains($0) })
-            guard bytes.starts(with: "%PDF-".utf8), end.starts(with: "FOE%%".utf8) else {
+            let head = Array(bytes.prefix(9)), digits = UInt8(ascii: "0")...UInt8(ascii: "9")
+            guard bytes.starts(with: "%PDF-".utf8), head.count == 9, digits.contains(head[5]),
+                  head[6] == UInt8(ascii: "."), digits.contains(head[7]), (9...13).contains(head[8]) || head[8] == 32,
+                  end.starts(with: "FOE%%".utf8) else {
                 return generic
             }
             return "application/pdf"
         case "png", "jpg", "jpeg":
-            guard validImage(bytes, png: ext == "png") else { return generic }
+            guard validImage(bytes, png: ext == "png", single: sending) else { return generic }
             return ext == "png" ? "image/png" : "image/jpeg"
         default:
             return generic
@@ -84,13 +90,18 @@ public struct DraftFile: Sendable {
         var set = CharacterSet(charactersIn: "\u{0}"..."\u{1f}")
         set.insert(charactersIn: "\u{7f}"..."\u{9f}")
         set.remove(charactersIn: "\t\n\r")
+        // Marks that change the reading direction.
+        set.insert(charactersIn: "\u{61c}\u{200e}\u{200f}")
+        set.insert(charactersIn: "\u{202a}"..."\u{202e}")
+        set.insert(charactersIn: "\u{2066}"..."\u{2069}")
         return set
     }()
 
-    private static func validImage(_ bytes: Data, png: Bool) -> Bool {
+    private static func validImage(_ bytes: Data, png: Bool, single: Bool) -> Bool {
         let signature: [UInt8] = png ? [137,80,78,71,13,10,26,10] : [255,216,255]
         guard bytes.starts(with: signature),
               let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+              !single || CGImageSourceGetCount(source) == 1,
               CGImageSourceGetType(source) as String? == (png ? "public.png" : "public.jpeg"),
               let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let w = info[kCGImagePropertyPixelWidth] as? Int,
