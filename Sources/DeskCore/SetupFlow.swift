@@ -133,7 +133,7 @@ import Observation
                                                 : " Setup isn’t finished: check again to finish it."))
         case .notStarted:
             step = .stopped("Desk couldn’t start Synthetics on this Mac. Nothing was changed. Check again.")
-        case .tooOld, .unknown:
+        case .tooOld, .unknown: // It had the commands a moment ago, so nobody knows how far it got.
             step = .stopped("Desk didn’t get an answer, so it doesn’t know whether setup finished. Check again to see what’s left to do.")
         }
         return nil

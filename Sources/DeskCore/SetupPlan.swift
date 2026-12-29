@@ -106,9 +106,7 @@ struct SetupCommand: Sendable {
     }
 
     func apply(_ plan: SetupPlan) async -> Answer<SetupDone> {
-        let answer = Self.read(await run("apply", ["--plan=" + plan.id], limit: applyLimit)) { $0.done }
-        // It had the commands a moment ago, so without an answer nobody knows how far it got.
-        return answer == .tooOld ? .unknown : answer
+        Self.read(await run("apply", ["--plan=" + plan.id], limit: applyLimit)) { $0.done }
     }
 
     private func run(_ name: String, _ more: [String], limit: TimeInterval) async -> OwnCommand.End {
