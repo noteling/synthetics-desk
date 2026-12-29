@@ -25,8 +25,18 @@ import Testing
     try store.save(second)
     #expect(try store.load() == second)
 
+    // New names go into the same item.
+    var named = second
+    named.people = [try #require(SavedPerson(id: "cedar", name: "Cedar"))]
+    try store.update(named)
+    #expect(try store.load() == named)
+    try store.save(second)
+    #expect(try store.load() == second)
+
     // Another build has its own item and leaves this one alone.
     let update = KeychainStore(service: "scratch.desk", account: "build-b", keychain: keychain)
+    #expect(try update.load() == nil)
+    try update.update(named) // Names never add an item.
     #expect(try update.load() == nil)
     try update.save(first)
     try update.remove()
@@ -37,6 +47,8 @@ import Testing
     later.delete = { _ in errSecInvalidOwnerEdit }
     #expect(try later.load() == second)
     try later.remove()
+    #expect(try later.load() == nil && store.load() == nil)
+    try later.update(named) // Nor bring back a login that was blanked.
     #expect(try later.load() == nil && store.load() == nil)
     try later.save(first)
     #expect(try store.load() == first)
