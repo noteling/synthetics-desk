@@ -30,7 +30,8 @@ private final class Place {
     var connector: Connector { Connector(folder: folder) }
 }
 
-private func failure(_ connector: Connector) async -> ConnectFailure? {
+/// `place` deletes its folder when it goes away, so whoever calls this keeps it until the command has ended.
+private func failure(_ connector: Connector, in place: Place) async -> ConnectFailure? {
     do { _ = try await connector.fetch() } catch { return error as? ConnectFailure }
     return nil
 }
@@ -59,7 +60,7 @@ private func failure(_ connector: Connector) async -> ConnectFailure? {
     func refused(_ change: (Place) throws -> Void) async throws {
         let place = try Place("touch \"$(dirname \"$0\")/ran\"; echo '" + good + "'")
         try change(place)
-        #expect(await failure(place.connector) == .setup)
+        #expect(await failure(place.connector, in: place) == .setup)
         #expect(place.note("ran") == nil)
     }
     let files = FileManager.default
@@ -84,7 +85,8 @@ private func failure(_ connector: Connector) async -> ConnectFailure? {
     for (key, value) in [("port", 0), ("port", 65536), ("port", "9898"), ("v", 2), ("python", "python3"),
                          ("package", "relative"), ("root", "")] as [(String, Any)] {
         try await refused { place in
-            var setup = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: place.file)) as? [String: Any])
+            let saved = try JSONSerialization.jsonObject(with: Data(contentsOf: place.file))
+            var setup = try #require(saved as? [String: Any])
             setup[key] = value
             try place.write(setup)
         }
@@ -96,7 +98,7 @@ private func failure(_ connector: Connector) async -> ConnectFailure? {
     let link = files.temporaryDirectory.appending(path: "desk-link-" + UUID().uuidString)
     try files.createSymbolicLink(at: link, withDestinationURL: place.folder)
     defer { try? files.removeItem(at: link) }
-    #expect(await failure(Connector(folder: link)) == .setup)
+    #expect(await failure(Connector(folder: link), in: place) == .setup)
 }
 
 @Test func onlyTheExactAnswerCounts() async throws {
@@ -106,7 +108,8 @@ private func failure(_ connector: Connector) async -> ConnectFailure? {
                    #"echo '{"v":2,"port":9898,"code":"abcde-fghjk-mnpqr-stuvw"}'"#,
                    #"echo '{"v":1,"port":9899,"code":"abcde-fghjk-mnpqr-stuvw"}'"#,
                    #"echo '{"v":1,"port":9898,"code":"abcde"}'"#] {
-        #expect(await failure(try Place(script).connector) == .command, "\(script)")
+        let place = try Place(script)
+        #expect(await failure(place.connector, in: place) == .command, "\(script)")
     }
 }
 
@@ -117,7 +120,7 @@ private func failure(_ connector: Connector) async -> ConnectFailure? {
         var connector = place.connector
         connector.limit = 1
         let started = Date.now
-        #expect(await failure(connector) == .command, "\(script)")
+        #expect(await failure(connector, in: place) == .command, "\(script)")
         #expect(Date.now.timeIntervalSince(started) < 10)
         let pid = try #require(place.note("pid").flatMap { Int32($0.trimmingCharacters(in: .whitespacesAndNewlines)) })
         var tries = 0
@@ -127,10 +130,11 @@ private func failure(_ connector: Connector) async -> ConnectFailure? {
 }
 
 @Test func aFloodIsCutOffLongBeforeTheTimeLimit() async throws {
-    var connector = try Place("exec yes").connector
+    let place = try Place("exec yes")
+    var connector = place.connector
     connector.limit = 30
     let started = Date.now
-    #expect(await failure(connector) == .command)
+    #expect(await failure(connector, in: place) == .command)
     #expect(Date.now.timeIntervalSince(started) < 10)
 }
 
