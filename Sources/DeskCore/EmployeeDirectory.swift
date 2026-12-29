@@ -19,7 +19,9 @@ public struct EmployeeDirectory {
             guard term.isEmpty || person.name.range(of: term, options: options, locale: .current) != nil
             else { return nil }
             let key = person.name.folding(options: options, locale: .current)
-            return Row(person: person, detail: groups[key]?.count == 1 ? nil : person.id,
+            let detail = [groups[key]?.count == 1 ? nil : person.id, person.unreachable ? "Can’t be reached" : nil]
+                .compactMap { $0 }.joined(separator: " · ")
+            return Row(person: person, detail: detail.isEmpty ? nil : detail,
                        unread: unread.contains(person.id))
         }
         // Don't guess when another page could contain a second match.
