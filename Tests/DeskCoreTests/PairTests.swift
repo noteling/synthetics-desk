@@ -130,7 +130,7 @@ private func response(_ request: URLRequest, _ status: Int, _ header: String = c
     #expect(!desk.paired && desk.inbox == nil && count == 0)
     await desk.pair("code")
     #expect(desk.placeholder == "Inbox unavailable")
-    #expect(desk.message == "Check that Answer Desk is running on port 8766, then choose Refresh.")
+    #expect(desk.message == "The Desk service isn’t answering. Choose Refresh. If that doesn’t help, run “synthetics desk setup” in Terminal.")
     await desk.refresh()
     #expect(desk.placeholder == "You’re all caught up")
     #expect(desk.message == nil)

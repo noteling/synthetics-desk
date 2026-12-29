@@ -403,7 +403,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             pinsUnavailable = true
             if approvalItem != nil { message = nil }
             if poll != nil { return }
-            message = "Check that Answer Desk is running on port \(port), then choose Refresh."
+            message = "The Desk service isn’t answering. Choose Refresh. If that doesn’t help, run “synthetics desk setup” in Terminal."
         }
     }
 
