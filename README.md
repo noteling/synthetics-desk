@@ -21,8 +21,8 @@ Desk says it's waiting and opens Chat when it answers.
 For macOS 14 or later (Apple silicon or Intel). No Swift or Xcode needed
 to run the app.
 
-1. Download **SyntheticsDesk.zip** from [Releases](https://github.com/noteling/synthetics-desk/releases)
-   and double-click the zip. If there's no app download yet, ask your admin
+1. Download **SyntheticsDesk.dmg** from [Releases](https://github.com/noteling/synthetics-desk/releases)
+   and double-click it. If there's no app download yet, ask your admin
    for a build. The source code archives aren't apps.
 2. Drag **SyntheticsDesk.app** to Applications and double-click it.
 3. A release is notarized by Apple and opens without a warning. If macOS says it can't check the
@@ -38,6 +38,11 @@ Use `./check-app.sh /path/to/SyntheticsDesk.app` to repeat the check.
 Pass a release version explicitly with `./build-app.sh 0.1.0`. To sign with
 your own identity instead of ad hoc, add it and its team ID:
 `./build-app.sh 0.1.0 IDENTITY TEAMID`, and `./check-app.sh APP TEAMID`.
+
+`./build-dmg.sh .build/SyntheticsDesk.app SyntheticsDesk.dmg` puts the app in a dmg with an
+Applications link and checks what's inside. For a release, first have Apple notarize the zip and
+staple the app, then add `IDENTITY TEAMID PROFILE` (PROFILE is your `notarytool` keychain profile):
+the dmg is then signed, notarized and stapled too.
 
 ## What Desk does
 
