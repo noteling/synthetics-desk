@@ -35,10 +35,9 @@ private struct DeskView: View {
     // TEMPORARY, see Development. It never reads or saves the owner's connection.
     static let development = Development.isOn(CommandLine.arguments)
     @State private var person = Development.Person.david
-    @State private var desk = DeskSession(store: DeskView.development ? nil : KeychainStore())
-    @State private var port = "8766"
-    @FocusState private var enteringCode: Bool
-    @State private var code = ""
+    @State private var desk = DeskView.development ? DeskSession()
+        : DeskSession(store: KeychainStore(),
+                      connector: Connector(app: Bundle.main.bundleIdentifier ?? "org.noteling.SyntheticsDesk"))
     @State private var sample: Sample?
     @State private var chat: Conversations?
     @State private var section = DeskSection.chat
@@ -93,7 +92,7 @@ private struct DeskView: View {
                                       : desk.chatError?.description ?? "Opening chat…", systemImage: "bubble.left")
                         } description: {
                             Text(desk.unreachable
-                                 ? "You’re still connected. Chat opens when the desk service answers; you won’t need a new code."
+                                 ? "You’re still connected. Chat opens when the desk service answers; you don’t need to connect again."
                                  : "Choose Refresh to reload chat or Admin to check your inbox.")
                         }
                     }
@@ -134,7 +133,7 @@ private struct DeskView: View {
                         Text(inbox.freshness())
                         Text("Team summary unavailable")
                     } else if !desk.paired && !desk.busy {
-                        Text("Check the port matches your trusted Answer Desk on this Mac. Enter your one-time code within five minutes and press Return. One code connects all your employees, and Desk stays connected after you quit.")
+                        Text("Choose Connect to chat with your employees on this Mac. Desk stays connected after you quit. First time here? In Terminal, run “synthetics desk setup” first.")
                     }
                 }
             } else if let inbox = desk.inbox {
@@ -146,7 +145,7 @@ private struct DeskView: View {
             Button("Disconnect", role: .destructive) { desk.disconnect() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("You’ll need a new code to connect again."
+            Text("Desk stays disconnected until someone chooses Connect."
                  + (desk.unsentCount > 0 ? " Messages that weren’t sent will be lost." : ""))
         }
         .task { await desk.resume() }
@@ -262,29 +261,17 @@ private struct DeskView: View {
     }
 
     @ViewBuilder private var pairing: some View {
-        SecureField("One-time pairing code", text: $code)
-            .textFieldStyle(.roundedBorder)
-            .focused($enteringCode)
-            .defaultFocus($enteringCode, true)
-        Text("Port")
-        TextField("8766", text: $port)
-            .accessibilityLabel("Answer Desk port")
-            .textFieldStyle(.roundedBorder)
-            .frame(width: 64)
-        Button("Pair") {
-            let submitted = code, selectedPort = port
-            code = ""
-            section = .chat
-            Task { await desk.openChat(submitted, port: selectedPort) }
-        }
-        .disabled(code.isEmpty)
-        .keyboardShortcut(.defaultAction)
+        Spacer()
         Button("Try sample") {
-            code = ""
             sampleError = nil
             sample = try? Sample.load()
             chat = try? Conversations(sample: ChatSample.load())
         }
+        Button("Connect") {
+            section = .chat
+            Task { await desk.connect() }
+        }
+        .keyboardShortcut(.defaultAction)
     }
 
     private func browseSample(_ action: ChatRead) {

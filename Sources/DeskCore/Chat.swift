@@ -15,7 +15,7 @@ public enum ChatError: Error {
 
     public var description: String {
         switch self {
-        case .expired: "Your Desk session ended. Run Start Desk again to get a new code."
+        case .expired: "Your Desk session ended. Choose Connect to use Desk again."
         case .disabled: "Chat is disabled."
         case .missing: "Conversation unavailable."
         case .restart: "History changed. Reopen this list."

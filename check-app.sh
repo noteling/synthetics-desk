@@ -19,9 +19,11 @@ for key in CFBundleShortVersionString CFBundleVersion; do
 done
 lipo "$bin" -verify_arch arm64 x86_64
 codesign --verify --strict --all-architectures --verbose "$app"
-signature=$(codesign -dv "$app" 2>&1)
+signature=$(codesign -dvv "$app" 2>&1)
+[[ $signature =~ flags=0x[0-9a-f]+\([a-z,]*runtime ]] || { echo 'Not signed with the hardened runtime' >&2; exit 1; }
 if [[ -n ${2-} ]]; then
     [[ $signature == *"TeamIdentifier=$2"* ]] || { echo "Not signed by team $2" >&2; exit 1; }
+    [[ $signature == *"Timestamp="* ]] || { echo 'Signed without a secure timestamp' >&2; exit 1; }
 else
     [[ $signature == *Signature=adhoc* ]] || { echo 'Expected an ad-hoc signature' >&2; exit 1; }
 fi

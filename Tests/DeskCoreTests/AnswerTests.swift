@@ -164,7 +164,7 @@ import Testing
     server.status = 401
     await desk.answer(editor, "Monday")
     #expect(!desk.paired && desk.editor == nil && desk.inbox == nil)
-    #expect(desk.message == "Your Desk session ended. Run Start Desk again to get a new code.")
+    #expect(desk.message == "Your Desk session ended. Choose Connect to use Desk again.")
 }
 
 @Test func rejectUnsafeRoutes() throws {

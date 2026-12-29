@@ -42,7 +42,7 @@ private func response(_ request: URLRequest, _ status: Int, _ header: String = c
     #expect(desk.inbox == nil)
     await desk.refresh()
     #expect(requests.count == 3)
-    #expect(desk.message == "Your Desk session ended. Run Start Desk again to get a new code.")
+    #expect(desk.message == "Your Desk session ended. Choose Connect to use Desk again.")
 }
 
 @MainActor @Test func rejectBadPair() async {
@@ -126,7 +126,7 @@ private func response(_ request: URLRequest, _ status: Int, _ header: String = c
         return (inbox, response(request, 200))
     }
     session = desk
-    #expect(desk.placeholder == "Pair once more to see all your employees")
+    #expect(desk.placeholder == "Connect Desk to your employees")
     #expect(!desk.paired && desk.inbox == nil && count == 0)
     await desk.pair("code")
     #expect(desk.placeholder == "Inbox unavailable")
@@ -135,7 +135,7 @@ private func response(_ request: URLRequest, _ status: Int, _ header: String = c
     #expect(desk.placeholder == "You’re all caught up")
     #expect(desk.message == nil)
     desk.disconnect()
-    #expect(desk.placeholder == "Connect to your local desk")
+    #expect(desk.placeholder == "Connect Desk to your employees")
     session = nil
 }
 
@@ -153,7 +153,7 @@ private func response(_ request: URLRequest, _ status: Int, _ header: String = c
     for port in ["1", "65535"] {
         await desk.pair("code", port: port)
         #expect(calls.last?.url?.absoluteString == "http://127.0.0.1:" + port + "/pair")
-        #expect(desk.message == "Start Answer Desk on this Mac or correct port " + port + ", then pair again.")
+        #expect(desk.message == "The Desk service isn’t answering. In Terminal, run “synthetics desk setup”, then choose Connect again.")
     }
 }
 

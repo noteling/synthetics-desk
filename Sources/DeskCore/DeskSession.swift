@@ -39,13 +39,8 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     private var port: UInt16 = 8766
     private var origin: String { "http://127.0.0.1:\(port)" }
 
-    private var didPair = false
-    private var pairingTitle: String {
-        didPair ? "Connect to your local desk" : "Pair once more to see all your employees"
-    }
-
     public var placeholder: String? {
-        guard paired else { return busy ? "Connecting…" : pairingTitle }
+        guard paired else { return busy ? "Connecting…" : "Connect Desk to your employees" }
         guard let inbox else { return busy ? "Loading inbox…" : "Inbox unavailable" }
         return message == nil && !pinsUnavailable && !inbox.questionsIncomplete && inbox.teamRows == nil &&
             inbox.needs_you.isEmpty && inbox.worth_noticing.isEmpty &&
@@ -219,17 +214,22 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     private let send: Send
 
     private let store: (any SessionStore)?
+    typealias Fetch = @Sendable () async throws -> ConnectCode
+    private let fetch: Fetch?
 
-    public convenience init(store: (any SessionStore)? = nil) {
-        self.init(store: store) { try await DeskTransport.send($0) }
+    public convenience init(store: (any SessionStore)? = nil, connector: Connector? = nil) {
+        self.init(store: store, fetch: connector.map { found in { try await found.fetch() } }) {
+            try await DeskTransport.send($0)
+        }
     }
 
     private let sleepForIdle: @MainActor (Duration) async throws -> Void
 
-    init(store: (any SessionStore)? = nil,
+    init(store: (any SessionStore)? = nil, fetch: Fetch? = nil,
          sleepForIdle: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
          send: @escaping Send) {
         self.store = store
+        self.fetch = fetch
         self.sleepForIdle = sleepForIdle
         self.send = send
     }
@@ -242,9 +242,8 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             guard let saved = try store.load() else { return }
             port = saved.port
             cookie = saved.cookie
-            didPair = true
         } catch {
-            message = "Desk couldn’t read its saved connection. Connect with a new code."
+            message = "Desk couldn’t read its saved connection. Choose Connect."
             return
         }
         await chatRead(.start)
@@ -261,13 +260,28 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         await refreshHistory()
     }
 
-    public func openChat(_ code: String, port: String) async {
+    /// The Connect button. Only a click starts this: not a launch, an ended session or a disconnect.
+    public func connect() async {
+        guard !busy, !paired, let fetch else { return }
+        busy = true
+        message = nil
+        let found: ConnectCode
+        do { found = try await fetch() } catch {
+            busy = false
+            message = (error as? ConnectFailure ?? .command).description
+            return
+        }
+        busy = false
+        await openChat(found.code, port: String(found.port))
+    }
+
+    func openChat(_ code: String, port: String) async {
         guard !busy, !paired else { return }
         await connect(code, port: port)
         await chatRead(.start)
     }
 
-    public func pair(_ code: String, port: String = "8766") async {
+    func pair(_ code: String, port: String = "8766") async {
         guard !busy, !paired else { return }
         await connect(code, port: port)
         await refresh()
@@ -287,8 +301,8 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         let escaped = code.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
         // Ask for a session that lasts while it's used. Older engines ignore this and keep 12 hours.
         await connect(to: "/pair", form: "code=\(escaped)&keep=1", port: port,
-                      offline: "Start Answer Desk on this Mac or correct port \(port), then pair again.",
-                      refused: "Check the Answer Desk port and pair with a fresh one-time code.")
+                      offline: "The Desk service isn’t answering. In Terminal, run “synthetics desk setup”, then choose Connect again.",
+                      refused: "The Desk service didn’t accept the connection. Choose Connect to try again.")
     }
 
     private func connect(to path: String, form: String, port input: String, offline: String, refused: String) async {
@@ -319,9 +333,8 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             return
         }
         cookie = session.cookie
-        didPair = true
         do { try store?.save(session) } catch {
-            message = "Connected, but Desk couldn’t save this connection. You’ll need a new code after you quit."
+            message = "Connected, but Desk couldn’t save this connection. You’ll need to choose Connect again after you quit."
         }
     }
 
