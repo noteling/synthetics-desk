@@ -187,6 +187,7 @@ func someoneDeskCantStartGetsAHint(health: String, button: Bool, hint: Bool) asy
     while service.held == nil { await Task.yield() }
     #expect(desk.fixStep(for: "cedar") == .said("Cedar is running again."))
     #expect(desk.light(for: cedar).state == .checking) // the new status is still on its way
+    #expect(desk.light(for: cedar, at: .now + .seconds(61)).state == .unavailable) // and may never come
     service.held?.resume()
     await click?.value
     #expect(service.inboxReads == before + 1)
@@ -212,6 +213,24 @@ func someoneDeskCantStartGetsAHint(health: String, button: Bool, hint: Bool) asy
     #expect(service.inboxReads == reads + 1) // the fix doesn't wait for the next poll
     service.held?.resume()
     await early.value
+    #expect(desk.light(for: cedar).state == .checking)
+}
+
+/// The same for the owner's own Refresh, which the fix can't call off.
+@MainActor @Test func aRefreshFromBeforeTheFixDoesNotCount() async throws {
+    let service = Fixing(), desk = service.desk
+    try await service.ask()
+    let cedar = try #require(desk.chat?.employees.rows.first)
+    service.hold = true
+    let early = Task { await desk.refresh() }
+    while service.held == nil { await Task.yield() }
+    service.answers = [done]
+    await desk.startFix(for: "cedar")?.value
+    service.held?.resume()
+    await early.value
+    #expect(desk.light(for: cedar).state == .checking)
+    service.health = "unknown"
+    await desk.pollPins()
     #expect(desk.light(for: cedar).state == .checking)
 }
 
