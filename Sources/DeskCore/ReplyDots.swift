@@ -11,8 +11,14 @@ struct ReplyDots {
         unread.formIntersection(ids)
         latest = latest.filter { ids.contains($0.key) }
         seen = seen.filter { ids.contains($0.key) }
+        var missing = Set<String>()
         for person in people {
             let id = person.id
+            // Nothing was read, so nothing changed. Someone never read before has no baseline yet.
+            if person.unreachable {
+                if !known.contains(id) { missing.insert(id) }
+                continue
+            }
             if let marker = person.latest_reply_id {
                 if seen[id]?.contains(marker) == true {
                     unread.remove(id)
@@ -24,7 +30,7 @@ struct ReplyDots {
             }
             latest[id] = person.latest_reply_id
         }
-        known = ids
+        known = ids.subtracting(missing)
     }
 
     func hasSeen(_ id: String, reply: String) -> Bool { seen[id]?.contains(reply) == true }

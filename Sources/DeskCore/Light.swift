@@ -82,6 +82,8 @@ public struct SidebarLights {
             }
         default: return unknown
         }
+        // Their own row can still say "waiting" while nothing of theirs can be read.
+        if person.unreachable { return unknown }
         if let activity = person.activity(at: now) { return EmployeeLight(.busy, activity) }
         if row.state == "working" { return EmployeeLight(.busy, "Working") }
         guard ["up", "route"].contains(row.health), row.state == "waiting" else { return unknown }
