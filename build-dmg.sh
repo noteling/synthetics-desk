@@ -5,12 +5,15 @@
 # DMG only appears when every check has passed.
 set -euo pipefail
 umask 022
-app=${1:?Give the app} dmg=${2:?Give the dmg to write} identity=${3-}
 stop() { echo "$*" >&2; exit 1; }
+# An unset variable in a release command must not quietly give an unsigned dmg.
+usage="Give APP and DMG, or all of APP DMG IDENTITY TEAMID PROFILE, none of them empty"
+[[ $# == 2 || $# == 5 ]] || stop "$usage"
+for value in "$@"; do [[ -n $value ]] || stop "$usage"; done
+app=$1 dmg=$2 identity=${3-} team=${4-} profile=${5-}
 [[ $(basename "$app") == SyntheticsDesk.app && -d $app ]] || stop "Expected SyntheticsDesk.app"
 [[ ! -e $dmg ]] || stop "$dmg already exists"
 if [[ -n $identity ]]; then
-    team=${4:?Give the expected team ID after the identity} profile=${5:?Give the notarytool profile after the team ID}
     xcrun stapler validate "$app" || stop "Notarize and staple the app first"
 fi
 
