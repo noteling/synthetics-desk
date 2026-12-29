@@ -44,6 +44,13 @@ extension DeskSession {
         inbox?.team?.members?.first { $0.employee_id == employee }?.fixes?.rows ?? []
     }
 
+    /// Someone who isn't running and gets no Restart: the service found nothing on this Mac that starts them.
+    public func startHint(for person: ChatEmployee) -> String? {
+        guard inbox?.team?.members?.first(where: { $0.employee_id == person.id })?.health == "down", fixes(for: person.id).isEmpty
+        else { return nil }
+        return "\(person.name) isn’t running, and Desk can’t start it. In Terminal, start it the way you did the first time, or ask whoever set it up."
+    }
+
     public func fixStep(for employee: String) -> FixStep? { fixing[employee] }
 
     private struct Problem: Decodable { let message: String }

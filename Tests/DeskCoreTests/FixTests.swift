@@ -4,6 +4,7 @@ import Testing
 
 @MainActor private final class Fixing {
     var fixes: String? = #"[{"action":"restart","label":"Restart","text":"Cedar isn’t running"}]"#
+    var health = "down"
     var plan = (200, #"{"title":"Restart Cedar?","text":"It starts again.","confirm":"Restart","seen":"100","nonce":"n","token":"t"}"#)
     /// What each POST gets, or nil for a lost connection.
     var answers = [(Int, String)?]()
@@ -27,7 +28,7 @@ import Testing
         if path == "/api/v1/inbox" {
             return reply(200, """
             {"needs_you":[],"worth_noticing":[],"blockers":[],"you_could":[],"questions_incomplete":false,
-             "team":[{"employee_id":"cedar","employee":"Cedar","state":"blocked","health":"down",
+             "team":[{"employee_id":"cedar","employee":"Cedar","state":"blocked","health":"\(health)",
                       "questions_state":"ok","needs_count":0\(fixes.map { ",\"fixes\":" + $0 } ?? "")}]}
             """)
         }
@@ -145,4 +146,17 @@ func noFixesStillShowsTheStatus(_ list: String?) async throws {
     #expect(doing("restart", "Restart") == "Restarting…")
     #expect(doing("raise_limit", "Raise today’s limit") == "Raising today’s limit…")
     #expect(doing("later", "Something new") == "Something new…")
+}
+
+/// No Restart to offer: say what the person can do instead. Never beside a button, never for someone who runs.
+@MainActor @Test(arguments: [("down", false, true), ("down", true, false), ("up", false, false), ("limit", false, false)])
+func someoneDeskCantStartGetsAHint(health: String, button: Bool, hint: Bool) async throws {
+    let service = Fixing()
+    service.health = health
+    if !button { service.fixes = nil }
+    await service.open()
+    let cedar = try #require(service.desk.chat?.employees.rows.first)
+    let text = service.desk.startHint(for: cedar)
+    #expect((text != nil) == hint)
+    if hint { #expect(text?.hasPrefix("Cedar isn’t running") == true && text?.contains("Terminal") == true) }
 }
