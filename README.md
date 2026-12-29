@@ -5,8 +5,9 @@
 Double-click **SyntheticsDesk.app** and choose **Connect**. Pick an employee,
 type a message and choose **Send**. Leave the conversation open in front to see replies.
 
-There is no code to type. Connect needs `synthetics desk setup` to have been run once on
-this Mac, in the owner's own Terminal; see the engine's
+The first time, choose **Set Up…** instead. Desk finds your employees, shows what it will change and
+connects after you choose **Set Up**. There is no code to type and nothing to run in Terminal. You need
+Synthetics with at least one employee; see the engine's
 [Desk guide](https://github.com/noteling/synthetic/blob/main/docs/desk-setup.md).
 
 You connect once. After that Desk reopens into Chat, also the next day. You choose **Connect**
@@ -81,9 +82,19 @@ The paired inbox offers the same filters directly under Blockers when
 waits are listed. Refreshing the snapshot resets them. Unknown wait starts
 are never inferred from update times.
 
-To connect, run `synthetics desk setup` on this Mac and choose **Connect**. The app opens **Chat**
+To connect, choose **Set Up…** once on this Mac, later **Connect**. The app opens **Chat**
 directly. Choose **Admin** to load the inbox, including tracked questions. In Admin, if it says
 **Inbox unavailable**, check the service and choose **Refresh** without connecting again.
+
+**How Set Up works.** Desk looks in `~/Library/LaunchAgents` for the employees' own launch agents. They say which
+Python, Synthetics folder and employees' folder to use. An agent counts only if the file and its folder belong to
+you and nobody else can write to them. Desk runs `synthetics desk plan` with them and shows the answer; if there is
+more than one Synthetics, or more than one owner, it asks which. The button then runs `synthetics desk apply` for exactly
+that plan, and Desk connects. If anything changed in between, nothing is done and you see the new plan. If Desk gets
+no answer, it says that it doesn't know the result; choose **Check Again** to see what is left. Later, choose
+**Set Up Again…** in the ••• menu after adding or removing employees, to turn approvals on or off, or to restart the
+service. When the plan ends your login, it says so before you choose. An employee's session is refused, but
+Desk can't tell who clicks.
 
 **How Connect works.** Setup writes `connect.json` in `~/Library/Application Support/org.noteling.SyntheticsDesk`.
 It says where the installed command is and holds no secret. Desk uses it only if the file and its folder

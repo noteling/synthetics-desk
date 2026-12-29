@@ -310,6 +310,16 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         await openChat(found.code, port: String(found.port))
     }
 
+    /// Setup just finished, after its own click. If it ended this login, nothing here can be used any more:
+    /// forget it without asking the server, which already has.
+    public func connect(afterSetup signedOut: Bool) async {
+        // A read under way gets its answer, or its refusal, first.
+        for _ in 0..<200 where busy { try? await Task.sleep(for: .milliseconds(100)) }
+        guard !busy else { return }
+        if signedOut, paired { clear() }
+        await connect()
+    }
+
     func openChat(_ code: String, port: String) async {
         guard !busy, !paired else { return }
         await connect(code, port: port)
@@ -336,7 +346,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         let escaped = code.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
         // Ask for a session that lasts while it's used. Older engines ignore this and keep 12 hours.
         await connect(to: "/pair", form: "code=\(escaped)&keep=1", port: port,
-                      offline: "The Desk service isn’t answering. In Terminal, run “synthetics desk setup”, then choose Connect again.",
+                      offline: "The Desk service isn’t answering. Choose Set Up to start it again.",
                       refused: "The Desk service didn’t accept the connection. Choose Connect to try again.")
     }
 
@@ -444,7 +454,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             pinsUnavailable = true
             if approvalItem != nil { message = nil }
             if poll != nil { return }
-            message = "The Desk service isn’t answering. Choose Refresh. If that doesn’t help, run “synthetics desk setup” in Terminal."
+            message = "The Desk service isn’t answering. Choose Refresh. If that doesn’t help, choose Set Up Again… in the ••• menu."
         }
     }
 
