@@ -21,7 +21,7 @@ struct AttachmentComposer: View {
             if let notice { Text(notice).font(DeskStyle.small).foregroundStyle(DeskStyle.bad).padding(.horizontal, 8) }
             if let file {
                 HStack {
-                    if file.mime.hasPrefix("image/"), let image = NSImage(data: file.bytes) {
+                    if ["image/png", "image/jpeg"].contains(file.mime), let image = NSImage(data: file.bytes) {
                         Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: 120, maxHeight: 80)
                     } else {
                         Image(systemName: "doc")
