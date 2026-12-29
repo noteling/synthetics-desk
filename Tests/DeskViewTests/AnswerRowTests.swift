@@ -59,7 +59,8 @@ import Testing
     #expect(after > 1000, "before \(before), after \(after)")
 
     // The line that says what was answered.
-    var row = try #require(desk.transcript(of: #require(desk.chat)).last)
+    let chat = try #require(desk.chat)
+    var row = try #require(desk.transcript(of: chat).last)
     func bubble(_ row: ChatMessage) -> CGFloat {
         NSHostingView(rootView: ChatBubble(desk: desk, message: row, previous: nil, next: nil, name: "Cedar",
                                            newReply: false, admin: {}).frame(width: 480).fixedSize()).fittingSize.height
