@@ -123,7 +123,7 @@ import Testing
     server.body = Data(#"{"error":"approval_required"}"#.utf8)
     await desk.open(row)
     #expect(desk.editor == nil)
-    #expect(desk.message?.contains("web") == true)
+    #expect(desk.message?.contains("Otherwise it won’t be done") == true)
     server.status = 401
     await desk.open(row)
     #expect(!desk.paired)
