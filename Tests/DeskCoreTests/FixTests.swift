@@ -139,3 +139,10 @@ func noFixesStillShowsTheStatus(_ list: String?) async throws {
     #expect(service.desk.fixes(for: "cedar").isEmpty)
     #expect(service.desk.inbox?.teamRows?.count == 1)
 }
+
+@Test func aRunningFixSaysWhatIsHappening() {
+    func doing(_ action: String, _ label: String) -> String { Fix(action: action, label: label, text: "").doing }
+    #expect(doing("restart", "Restart") == "Restarting…")
+    #expect(doing("raise_limit", "Raise today’s limit") == "Raising today’s limit…")
+    #expect(doing("later", "Something new") == "Something new…")
+}

@@ -248,25 +248,17 @@ private struct DeskView: View {
                     Task { await desk.openDevelopment(as: person) }
                 }.keyboardShortcut(.defaultAction).disabled(desk.busy)
             } else {
-                pairing.disabled(desk.busy)
-                if desk.busy { ProgressView().controlSize(.small) }
+                ConnectButtons(busy: desk.busy) {
+                    sampleError = nil
+                    sample = try? Sample.load()
+                    chat = try? Conversations(sample: ChatSample.load())
+                } connect: {
+                    section = .chat
+                    Task { await desk.connect() }
+                }
             }
         }
         .modifier(TopStrip()).frame(minHeight: 50)
-    }
-
-    @ViewBuilder private var pairing: some View {
-        Spacer()
-        Button("Try sample") {
-            sampleError = nil
-            sample = try? Sample.load()
-            chat = try? Conversations(sample: ChatSample.load())
-        }
-        Button("Connect") {
-            section = .chat
-            Task { await desk.connect() }
-        }
-        .keyboardShortcut(.defaultAction)
     }
 
     private func browseSample(_ action: ChatRead) {
@@ -279,6 +271,24 @@ private struct DeskView: View {
             }
             sampleError = nil
         } catch { sampleError = (error as? ChatError ?? .invalid).description }
+    }
+}
+
+/// The first thing a new person sees. On its own so that a test can measure it.
+struct ConnectButtons: View {
+    let busy: Bool
+    let trySample, connect: () -> Void
+
+    var body: some View {
+        HStack {
+            // Outside `disabled`: a modified Spacer also grows downwards and pushed the buttons into the window.
+            Spacer()
+            Group {
+                Button("Try sample", action: trySample)
+                Button("Connect", action: connect).keyboardShortcut(.defaultAction)
+            }.disabled(busy)
+            if busy { ProgressView().controlSize(.small) }
+        }
     }
 }
 

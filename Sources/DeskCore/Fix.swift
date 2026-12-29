@@ -4,6 +4,14 @@ import Foundation
 public struct Fix: Decodable, Equatable, Identifiable {
     public let action, label, text: String
     public var id: String { action }
+    /// Shown while it runs. The service sends no such text, so an action this app doesn't know keeps its button's words.
+    public var doing: String {
+        switch action {
+        case "restart": "Restarting…"
+        case "raise_limit": "Raising today’s limit…"
+        default: label + "…"
+        }
+    }
 
     var usable: Bool {
         !label.isEmpty && !action.isEmpty && action.utf8.allSatisfy { (97...122).contains($0) || $0 == 95 }

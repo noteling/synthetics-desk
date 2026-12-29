@@ -37,7 +37,7 @@ struct FixBar: View {
             Button("Try again") { desk.startFix(for: person.id) }
         case .asking?, .ready?, .running?:
             ProgressView()
-            if case .running(let fix, _)? = step { Text(fix.label + "…") }
+            if case .running(let fix, _)? = step { Text(fix.doing) }
         case nil:
             ForEach(fixes) { fix in
                 Text(fix.text)
