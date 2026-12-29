@@ -19,6 +19,7 @@ rm -rf "$app"
 mkdir -p "$app/Contents/"{MacOS,Resources}
 lipo -create "${bins[@]}" -output "$app/Contents/MacOS/SyntheticsDesk"
 cp Sources/DeskCore/{fixture-r1,chat-v1,blockers-v1,tags}.json "$app/Contents/Resources/"
+chmod 644 "$app"/Contents/Resources/*.json # a private checkout must not make a release only its builder can read
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
