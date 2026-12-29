@@ -218,9 +218,9 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     private let fetch: Fetch?
 
     public convenience init(store: (any SessionStore)? = nil, connector: Connector? = nil) {
-        self.init(store: store, fetch: connector.map { found in { try await found.fetch() } }) {
-            try await DeskTransport.send($0)
-        }
+        var fetch: Fetch?
+        if let connector { fetch = { try await connector.fetch() } }
+        self.init(store: store, fetch: fetch) { try await DeskTransport.send($0) }
     }
 
     private let sleepForIdle: @MainActor (Duration) async throws -> Void
