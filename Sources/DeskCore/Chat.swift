@@ -38,6 +38,9 @@ public struct ChatEmployee: Decodable, Identifiable, Equatable {
     public let id, name: String
     public let route: Route
     public let latest_reply_id: String?
+    private let unavailable: Bool?
+    /// Their chat can't be read right now. Everything else in this row is then empty, not news.
+    public var unreachable: Bool { unavailable == true }
     private struct Processing: Decodable, Equatable {
         let state, message_id: String
         let started_at: String?
