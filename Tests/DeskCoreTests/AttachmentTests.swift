@@ -9,7 +9,7 @@ private func check(_ name: String, _ data: Data = Data("ok".utf8)) -> String {
 }
 
 @Test func fileNames() {
-    for name in ["  ", " .. ", "a:b", "a\u{2028}b", "a\u{2029}b", "../x.txt", "a\\b.md", "x\u{202E}.txt", "a\n.csv", String(repeating: "é", count: 79) + ".md"] {
+    for name in ["  ", " .. ", "a:b", "a\u{2028}b", "a\u{2029}b", "../x.txt", "a\\b.md", "a:\u{301}b", "a\\\u{301}b", "a/\u{301}b", "x\u{202E}.txt", "a\n.csv", String(repeating: "é", count: 79) + ".md"] {
         #expect(check(name).contains("Rename"))
     }
     #expect(check("résumé.MD") == "text/markdown")
@@ -88,6 +88,39 @@ private func frames(_ count: Int) throws -> Data {
     for head in ["%PDF-1.7\r", "%PDF-2.0 ", "%PDF-1.4\n"] {
         #expect(check("x.pdf", Data((head + "%%EOF").utf8)) == "application/pdf", "\(head)")
     }
+}
+
+/// The PNG variant inside iPhone apps: a CgBI chunk comes first, and the pixels have no zlib header or checksum.
+private func iPhonePNG(_ png: Data) -> Data {
+    func number(_ n: UInt32) -> Data { withUnsafeBytes(of: n.bigEndian) { Data($0) } }
+    func chunk(_ kind: Data, _ body: Data) -> Data {
+        var crc = UInt32.max
+        for byte in kind + body {
+            crc ^= UInt32(byte)
+            for _ in 0..<8 { crc = crc & 1 == 1 ? crc >> 1 ^ 0xEDB8_8320 : crc >> 1 }
+        }
+        return number(UInt32(body.count)) + kind + body + number(~crc)
+    }
+    let bytes = Data(png)
+    var out = bytes.prefix(8) + chunk(Data("CgBI".utf8), Data([0x50, 0, 0x20, 2])), at = 8
+    while at < bytes.count {
+        let size = bytes[at..<at + 4].reduce(0) { $0 << 8 | Int($1) }
+        let kind = Data(bytes[at + 4..<at + 8]), body = Data(bytes[at + 8..<at + 8 + size])
+        out += chunk(kind, kind == Data("IDAT".utf8) ? Data(body.dropFirst(2).dropLast(4)) : body)
+        at += size + 12
+    }
+    return out
+}
+
+/// macOS opens both of these, the service refuses both. So they go as plain files, and still open when received.
+@Test func picturesOnlyMacOSAccepts() throws {
+    let jpeg = try picture(400, 300, "public.jpeg"), generic = "application/octet-stream"
+    #expect(check("whole.jpg", jpeg) == "image/jpeg")
+    let cut = Data(jpeg.dropLast(50)), phone = iPhonePNG(try picture(40, 30))
+    #expect(check("cut.jpg", cut) == generic)
+    #expect(check("phone.png", phone) == generic)
+    #expect(try DraftFile(name: "cut.jpg", bytes: cut, declared: "image/jpeg").mime == "image/jpeg")
+    #expect(try DraftFile(name: "phone.png", bytes: phone, declared: "image/png").mime == "image/png")
 }
 
 /// An employee's picture isn't held to the single-frame rule for uploads, so it must still open here.

@@ -33,8 +33,8 @@ public struct DraftFile: Sendable {
     static func safe(_ name: String) -> Bool {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         return !["", ".", ".."].contains(trimmed) && name.utf8.count <= 160 &&
-              !name.contains(":") && !name.contains("\u{2028}") && !name.contains("\u{2029}") &&
-              !name.contains("/") && !name.contains("\\") &&
+              // By scalar: an accent after one of these makes both a single Character, which hides it.
+              !name.unicodeScalars.contains { ":/\\\u{2028}\u{2029}".unicodeScalars.contains($0) } &&
               name.rangeOfCharacter(from: .controlCharacters) == nil
     }
 
@@ -79,7 +79,7 @@ public struct DraftFile: Sendable {
             }
             return "application/pdf"
         case "png", "jpg", "jpeg":
-            guard validImage(bytes, png: ext == "png", single: sending) else { return generic }
+            guard validImage(bytes, png: ext == "png", sending: sending) else { return generic }
             return ext == "png" ? "image/png" : "image/jpeg"
         default:
             return generic
@@ -97,11 +97,13 @@ public struct DraftFile: Sendable {
         return set
     }()
 
-    private static func validImage(_ bytes: Data, png: Bool, single: Bool) -> Bool {
+    private static func validImage(_ bytes: Data, png: Bool, sending: Bool) -> Bool {
         let signature: [UInt8] = png ? [137,80,78,71,13,10,26,10] : [255,216,255]
         guard bytes.starts(with: signature),
+              // An iPhone app's PNG starts with another chunk. macOS reads it, the service doesn't.
+              !sending || !png || Array(bytes.dropFirst(12).prefix(4)) == Array("IHDR".utf8),
               let source = CGImageSourceCreateWithData(bytes as CFData, nil),
-              !single || CGImageSourceGetCount(source) == 1,
+              !sending || CGImageSourceGetCount(source) == 1,
               CGImageSourceGetType(source) as String? == (png ? "public.png" : "public.jpeg"),
               let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let w = info[kCGImagePropertyPixelWidth] as? Int,
@@ -111,8 +113,10 @@ public struct DraftFile: Sendable {
             return false
         }
         let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
-        guard CGImageSourceCreateImageAtIndex(source, 0, options) != nil,
-              CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete else { return false }
+        // Once its properties were read, ImageIO calls a cut-off JPEG complete. To send, decode from a fresh source.
+        guard let fresh = sending ? CGImageSourceCreateWithData(bytes as CFData, nil) : source,
+              CGImageSourceCreateImageAtIndex(fresh, 0, options) != nil,
+              CGImageSourceGetStatusAtIndex(fresh, 0) == .statusComplete else { return false }
         return true
     }
 }
