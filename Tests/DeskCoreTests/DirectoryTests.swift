@@ -50,3 +50,16 @@ private func directory(_ query: String, more: Bool = false) throws -> EmployeeDi
     let next = DMOrder([people[1], people[2]], saved: first.data)
     #expect(DMOrder(people, saved: next.data).people.map(\.id) == ["three", "two", "one"])
 }
+
+/// Long enough to tell them apart, short enough for the list.
+@Test func sameNamesAreToldApartByAShortID() throws {
+    func details(_ ids: [String]) throws -> [String?] {
+        let rows = ids.map { #"{"id":"\#($0)","name":"Fern","route":"configured"}"# }.joined(separator: ",")
+        let people = try JSONDecoder().decode([ChatEmployee].self, from: Data("[\(rows)]".utf8))
+        return EmployeeDirectory(people, query: "", more: false, unread: []).rows.map(\.detail)
+    }
+    let a = "employee-6a42c51c12" + String(repeating: "0", count: 22)
+    #expect(try details([a, "employee-" + String(repeating: "7", count: 32)]) == ["6a42c51c", "77777777"])
+    #expect(try details([a, "employee-6a42c51c13" + String(repeating: "0", count: 22)]) == ["6a42c51c12", "6a42c51c13"])
+    #expect(try details([a]) == [nil])
+}

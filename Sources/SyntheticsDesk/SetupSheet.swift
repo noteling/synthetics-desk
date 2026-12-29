@@ -15,7 +15,7 @@ struct SetupSheet: View {
             HStack { buttons }
         }
         .font(DeskStyle.text)
-        .frame(width: 460, alignment: .leading)
+        .frame(width: 540, alignment: .leading)
         .padding(20)
         .interactiveDismissDisabled(setup.busy)
     }
@@ -52,8 +52,7 @@ struct SetupSheet: View {
                 Task { await setup.choose(owner: owner.id) }
             } label: { Text($0.id) }
         case .plan(let plan, let note)?:
-            if let note { Text(note).fixedSize(horizontal: false, vertical: true) }
-            SetupPlanView(plan: plan, unsent: unsent) { on in Task { await setup.allowApprovals(on) } }
+            SetupPlanView(plan: plan, note: note, unsent: unsent) { on in Task { await setup.allowApprovals(on) } }
         case .working?: busy("Setting up. This can take a minute or two…")
         case .stopped(let text)?: Text(text).fixedSize(horizontal: false, vertical: true)
         case .waiting(let names)?:
@@ -104,29 +103,22 @@ struct SetupSheet: View {
 /// On its own so that a test can measure it with a long list.
 struct SetupPlanView: View {
     let plan: SetupPlan
+    let note: String?
     let unsent: Int
     let allowApprovals: (Bool) -> Void
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                if !plan.changes {
-                    Text(plan.signs_out ? "The settings are saved, but setup didn’t finish. Restart Desk’s service to finish it."
-                         : "Nothing needs to change. If Desk can’t connect, restart its service. That doesn’t end your login.")
-                }
-                if plan.first { list("Desk will be able to:", plan.can) } // What he agrees to, before any long list.
-                part("Owner", [plan.human])
-                part("Employees in " + plan.root, plan.employees.map { $0.name + (!plan.first && $0.new ? " (new)" : "") })
-                if !plan.no_longer.isEmpty { part("No longer in Desk", plan.no_longer) }
-                if !plan.left_out.isEmpty { part("Left out", plan.left_out.map { $0.folder + ": " + $0.why }) }
-                if plan.changes, !plan.first { list("Desk can then:", plan.can) }
-                if plan.first {
-                    Text("Setup adds one settings file to each employee’s folder and starts a background service when you log in. Only this Mac can reach it. macOS may show “Background Items Added”: that’s this service.")
-                        .font(DeskStyle.small).foregroundStyle(DeskStyle.quiet)
-                }
-            }.frame(maxWidth: .infinity, alignment: .leading)
+        ViewThatFits(in: .vertical) {
+            details
+            VStack(alignment: .leading, spacing: 6) {
+                ScrollView { details }
+                Label("Scroll to see everything", systemImage: "arrow.down")
+                    .font(DeskStyle.small).foregroundStyle(DeskStyle.quiet)
+            }
         }
-        .frame(height: plan.first ? 240 : 200)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        // Without approvals a line appears below; the sheet keeps its height.
+        .frame(height: !plan.first ? 200 : plan.approvals ? 308 : 278, alignment: .top)
         Divider()
         // Outside the list, so a long one can't hide it.
         Toggle("Approve or decline employees’ requests in Desk",
@@ -135,9 +127,33 @@ struct SetupPlanView: View {
             Text("Off: approve in another app instead, or the request expires.")
                 .font(DeskStyle.small).foregroundStyle(DeskStyle.quiet).fixedSize(horizontal: false, vertical: true)
         }
-        if plan.changes || plan.signs_out {
+        if plan.signs_out || (plan.changes && !plan.first) {
             Text(ending).fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let note { Text(note) }
+            if !plan.changes {
+                Text(plan.signs_out ? "The settings are saved, but setup didn’t finish. Restart Desk’s service to finish it."
+                     : "Nothing needs to change. If Desk can’t connect, restart its service. That doesn’t end your login.")
+            }
+            if plan.first { // What he agrees to, before a list that can be long.
+                list("Desk will be able to:", plan.can)
+                Text("Setup adds a settings file to each employee’s folder and starts a background service at login. Only this Mac can reach it. macOS may show “Background Items Added” for it.")
+                    .font(DeskStyle.small).foregroundStyle(DeskStyle.quiet)
+            }
+            HStack(alignment: .top, spacing: 24) {
+                part("Owner", [plan.human])
+                part("Employees in " + plan.root, plan.employees.map { $0.name + (!plan.first && $0.new ? " (new)" : "") })
+            }
+            if !plan.no_longer.isEmpty { part("No longer in Desk", plan.no_longer) }
+            if !plan.left_out.isEmpty { part("Left out", plan.left_out.map { $0.folder + ": " + $0.why }) }
+            if plan.changes, !plan.first { list("Desk can then:", plan.can) }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var ending: String {

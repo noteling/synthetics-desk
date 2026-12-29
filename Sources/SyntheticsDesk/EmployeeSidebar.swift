@@ -87,7 +87,7 @@ struct EmployeeSidebar: View {
             VStack(alignment: .leading, spacing: 0) {
                 Text(row.person.name).font(.system(size: 14, weight: row.unread ? .bold : .regular)).lineLimit(1)
                 if let detail = row.detail {
-                    Text(detail).font(DeskStyle.small).foregroundStyle(DeskStyle.quiet).lineLimit(1)
+                    Text(detail).font(DeskStyle.small).foregroundStyle(DeskStyle.quiet).lineLimit(2)
                 }
             }
             Spacer(minLength: 0)
@@ -101,8 +101,8 @@ struct EmployeeSidebar: View {
                     .accessibilityLabel("Unread replies").help("Unread replies")
             }
         }
-        .frame(height: 36)
-        .help(light.label)
+        .frame(minHeight: 36)
+        .help([light.label, row.fullID].compactMap { $0 }.joined(separator: "\n"))
         .accessibilityElement(children: .combine)
         .accessibilityValue(light.label)
     }
