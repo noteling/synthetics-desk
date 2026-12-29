@@ -75,6 +75,11 @@ struct ChatBubble: View {
                        fullTime: clock.full(message.time),
                        header: message.direction.turn(after: previous).header || day != nil || !close || newReply) {
                 if newReply { Pill(text: "New", back: .accentColor, front: .white) }
+                if let answered = message.answered {
+                    Label { Text(verbatim: answered.line).lineLimit(2) } icon: { Image(systemName: "hand.raised.fill") }
+                        .font(DeskStyle.small).foregroundStyle(DeskStyle.quiet)
+                        .help(answered.line)
+                }
                 content.background { if observeReply { watcher } }
                 if let status {
                     Text(status).font(DeskStyle.small)
@@ -82,7 +87,7 @@ struct ChatBubble: View {
                 }
                 switch message.kind {
                 case .question: Button("Check Admin → Needs you") { admin() }
-                case .approval: Text("This needs your approval. Use the web desk.").font(DeskStyle.small)
+                case .approval: Text(verbatim: Reply.approvalElsewhere).font(DeskStyle.small)
                 case .attachment, .message: EmptyView()
                 }
             }
@@ -96,7 +101,7 @@ struct ChatBubble: View {
 
     private var content: some View {
         VStack(alignment: .leading) {
-            if !message.text.isEmpty { MessageBody(text: message.text) }
+            if !message.words.isEmpty { MessageBody(text: message.words) }
             if let media = message.media, let desk, let target = desk.destination {
                 MediaView(desk: desk, target: target, row: message, media: media,
                           viewportHeight: viewportHeight)

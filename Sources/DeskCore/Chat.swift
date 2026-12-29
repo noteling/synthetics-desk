@@ -15,7 +15,7 @@ public enum ChatError: Error {
 
     public var description: String {
         switch self {
-        case .expired: "Your Desk session ended. Run Start Desk again to get a new code."
+        case .expired: "Your Desk session ended. Choose Connect to use Desk again."
         case .disabled: "Chat is disabled."
         case .missing: "Conversation unavailable."
         case .restart: "History changed. Reopen this list."
@@ -80,8 +80,17 @@ public struct ChatMessage: Decodable, Identifiable, Equatable {
     public let receipt: Receipt
     public let parent: String?
     public let request_id: UUID?
+    /// The request this row answered, for an answer given on its card.
+    public internal(set) var answered: Answered?
     public private(set) var display_ack: Bool?
     private(set) var attachments: MediaList?
+    public struct Answered: Decodable, Equatable {
+        let title: String
+        let done: Bool
+        public var line: String { (done ? "Marked done: " : "Answer to: ") + title }
+    }
+    /// The service writes "Done" for a press without a note, which the line above it already says.
+    public var words: String { answered?.done == true && text == "Done" ? "" : text }
     public var media: Media? { attachments?.item }
     public var mediaUnavailable: Bool { attachments?.unavailable == true }
     public var requiresDisplay: Bool {

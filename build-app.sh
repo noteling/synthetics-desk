@@ -35,6 +35,9 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
-codesign --force --sign "$identity" "$app"
+# Apple notarizes only the hardened runtime with a secure timestamp. An ad-hoc signature can't have a timestamp.
+signing=(--force --options runtime)
+[[ $identity == - ]] || signing+=(--timestamp)
+codesign "${signing[@]}" --sign "$identity" "$app"
 if [[ $identity == - ]]; then ./check-app.sh "$app"; else ./check-app.sh "$app" "${3:?Give the expected team ID after the identity}"; fi
 ditto -c -k --keepParent "$app" .build/SyntheticsDesk.zip

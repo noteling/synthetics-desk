@@ -132,7 +132,8 @@ struct ChatBrowser: View {
 
     @ViewBuilder private func messages(_ person: ChatEmployee, height: CGFloat) -> some View {
         let local = desk?.localBubbles(for: person.id) ?? []
-        if desk?.loadingHistory != true, chat.timeline.isEmpty, local.isEmpty {
+        let rows = desk?.transcript(of: chat) ?? chat.timeline
+        if desk?.loadingHistory != true, rows.isEmpty, local.isEmpty {
             VStack(spacing: 12) {
                 Avatar(person, size: 56)
                 Text(desk == nil ? "No messages in this sample" : "Say hello to \(person.name)")
@@ -146,15 +147,15 @@ struct ChatBrowser: View {
             .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollViewReader { reader in
-                timeline(person, height: height, local: local, reader: reader)
+                timeline(person, height: height, rows: rows, local: local, reader: reader)
                     .onChange(of: local.last?.id) { _, latest in
                         guard let latest else { return }
                         follow() // what he just wrote is at the end
                         Task { reader.scrollTo(latest, anchor: .bottom) }
                     }
                     // An older page went in above. Stay at the message he was reading.
-                    .onChange(of: chat.timeline.first?.id) { old, _ in
-                        let ids = chat.timeline.map(\.id)
+                    .onChange(of: rows.first?.id) { old, _ in
+                        let ids = rows.map(\.id)
                         guard let old, ids.dropFirst().contains(old) else { return }
                         window.added(above: old, in: ids)
                         Task { reader.scrollTo(old, anchor: .top) }
@@ -163,9 +164,8 @@ struct ChatBrowser: View {
         }
     }
 
-    private func timeline(_ person: ChatEmployee, height: CGFloat, local: [LocalBubble],
+    private func timeline(_ person: ChatEmployee, height: CGFloat, rows: [ChatMessage], local: [LocalBubble],
                           reader: ScrollViewProxy) -> some View {
-        let rows = chat.timeline
         let ids = rows.map(\.id)
         let shown = window.range(in: ids)
         let atLatest = shown.upperBound == ids.count
@@ -385,7 +385,7 @@ private struct QuestionShelf: View {
                     CardAnswer(desk: desk, pin: pins[index], item: item).id(pins[index].id)
                 } else {
                     Text(item.needsApproval
-                         ? "This needs your approval, which Desk can’t give. Reply where \(person.name) sent it to you, for example in Telegram."
+                         ? Reply.approvalElsewhere
                          : "Reply in the message box below. This stays here until \(person.name) closes it.")
                         .font(DeskStyle.small).foregroundStyle(DeskStyle.quiet)
                 }

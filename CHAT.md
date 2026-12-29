@@ -31,7 +31,7 @@ response. Preserve explicitly linked direct replies across transports.
   or employee; channel labels this row's provenance. UTC ISO timestamps.
   parent is a visible same-thread row ID or null. kind: message, question,
   approval or attachment. Show placeholders for media, never raw paths.
-  Questions stay in the inbox flow; approvals stay on the web.
+  Questions stay in the inbox flow; approvals are given where they were sent, never here.
   receipt: accepted (stored, not processed), pending, delivered (confirmed by
   route, not necessarily read), failed or unavailable. With no route, report
   unavailable, never delivered. Reading does not claim, ack or mark read.
@@ -119,8 +119,9 @@ Review loads the full question and pauses navigation and chat submission
 until closed. Yes/No insert editable text, never approve or send. Only a
 tracked answer receipt removes the pin and confirms submission. A refused
 POST (409) refreshes the inbox and keeps text to copy; an uncertain result
-allows identical manual retry. For browser-only approvals follow the local
-link (separate browser pairing may be needed). Ordinary messages never
+allows identical manual retry. Desk can't give approvals
+yet: reply in another app the employee uses with you, such as Telegram.
+Otherwise the action isn't done. Ordinary messages never
 answer questions. New employee messages observed on active timeline refresh
 get a quiet inline badge until reopening; not a global unread count.
 Alert actions are fixture-only in AnswerTests; no OS notifications.
@@ -138,6 +139,15 @@ whether it was saved and can't save it twice. Only then say it is uncertain,
 and offer nothing but the same request again. Keep his text when a request
 closes elsewhere. A card disappears only when the person's questions were read
 ("ok") and it isn't among them.
+
+A saved answer is a timeline row with `answered`: `{title, done}`, the request it
+answers. Its text is "Done" for a press without a note; the app shows only the line
+then. Until that row is read the app shows its own copy, matched by request_id so
+an answer never shows twice. The 0.3.0 service sends no such row: the copy
+then stays until Desk quits or the connection ends. Turning `owner_questions` off
+while Desk is open removes the service's rows but not the app's own copies: those
+stay until the connection ends or chat access is refused. An answer given
+elsewhere, such as Telegram, isn't shown.
 
 ## Activity and formatting
 

@@ -39,13 +39,8 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     private var port: UInt16 = 8766
     private var origin: String { "http://127.0.0.1:\(port)" }
 
-    private var didPair = false
-    private var pairingTitle: String {
-        didPair ? "Connect to your local desk" : "Pair once more to see all your employees"
-    }
-
     public var placeholder: String? {
-        guard paired else { return busy ? "Connecting…" : pairingTitle }
+        guard paired else { return busy ? "Connecting…" : "Connect Desk to your employees" }
         guard let inbox else { return busy ? "Loading inbox…" : "Inbox unavailable" }
         return message == nil && !pinsUnavailable && !inbox.questionsIncomplete && inbox.teamRows == nil &&
             inbox.needs_you.isEmpty && inbox.worth_noticing.isEmpty &&
@@ -180,6 +175,26 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     private var replies = [QuestionPin.ID: CardReply]()
     private var replyDrafts = [QuestionPin.ID: (employee: String, text: String)]()
     private var notices = [String: CardNotice]()
+    /// What he answered on cards, by person: shown at once, until the service's own row for it is read.
+    /// An older service has none, and then it stays until the connection ends. Memory only.
+    private var answers = [String: [ChatMessage]]()
+
+    /// The loaded messages, oldest first, with his card answers where they belong in time.
+    public func transcript(of chat: Conversations) -> [ChatMessage] {
+        var rows = chat.timeline
+        guard let person = chat.employee, let history = chat.history else { return rows }
+        for answer in answers[person.id] ?? [] {
+            guard !chat.timeline.contains(where: { $0.request_id == answer.request_id }),
+                  let written = MessageClock.date(answer.time) else { continue }
+            // A time that can't be read says nothing against the order the service gave.
+            let before = rows.lastIndex { row in MessageClock.date(row.time).map { $0 <= written } ?? true }
+            // Older than everything loaded: it waits for the page it belongs to.
+            if before == nil, history.older != nil { continue }
+            rows.insert(answer, at: before.map { $0 + 1 } ?? 0)
+        }
+        return rows
+    }
+
     public func pins(for employee: String) -> [QuestionPin] {
         pinBoard.rows.filter { $0.employee == employee }
     }
@@ -199,17 +214,22 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     private let send: Send
 
     private let store: (any SessionStore)?
+    typealias Fetch = @Sendable () async throws -> ConnectCode
+    private let fetch: Fetch?
 
-    public convenience init(store: (any SessionStore)? = nil) {
-        self.init(store: store) { try await DeskTransport.send($0) }
+    public convenience init(store: (any SessionStore)? = nil, connector: Connector? = nil) {
+        var fetch: Fetch?
+        if let connector { fetch = { try await connector.fetch() } }
+        self.init(store: store, fetch: fetch) { try await DeskTransport.send($0) }
     }
 
     private let sleepForIdle: @MainActor (Duration) async throws -> Void
 
-    init(store: (any SessionStore)? = nil,
+    init(store: (any SessionStore)? = nil, fetch: Fetch? = nil,
          sleepForIdle: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
          send: @escaping Send) {
         self.store = store
+        self.fetch = fetch
         self.sleepForIdle = sleepForIdle
         self.send = send
     }
@@ -222,9 +242,8 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             guard let saved = try store.load() else { return }
             port = saved.port
             cookie = saved.cookie
-            didPair = true
         } catch {
-            message = "Desk couldn’t read its saved connection. Connect with a new code."
+            message = "Desk couldn’t read its saved connection. Choose Connect."
             return
         }
         await chatRead(.start)
@@ -241,13 +260,28 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         await refreshHistory()
     }
 
-    public func openChat(_ code: String, port: String) async {
+    /// The Connect button. Only a click starts this: not a launch, an ended session or a disconnect.
+    public func connect() async {
+        guard !busy, !paired, let fetch else { return }
+        busy = true
+        message = nil
+        let found: ConnectCode
+        do { found = try await fetch() } catch {
+            busy = false
+            message = (error as? ConnectFailure ?? .command).description
+            return
+        }
+        busy = false
+        await openChat(found.code, port: String(found.port))
+    }
+
+    func openChat(_ code: String, port: String) async {
         guard !busy, !paired else { return }
         await connect(code, port: port)
         await chatRead(.start)
     }
 
-    public func pair(_ code: String, port: String = "8766") async {
+    func pair(_ code: String, port: String = "8766") async {
         guard !busy, !paired else { return }
         await connect(code, port: port)
         await refresh()
@@ -267,8 +301,8 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         let escaped = code.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
         // Ask for a session that lasts while it's used. Older engines ignore this and keep 12 hours.
         await connect(to: "/pair", form: "code=\(escaped)&keep=1", port: port,
-                      offline: "Start Answer Desk on this Mac or correct port \(port), then pair again.",
-                      refused: "Check the Answer Desk port and pair with a fresh one-time code.")
+                      offline: "The Desk service isn’t answering. In Terminal, run “synthetics desk setup”, then choose Connect again.",
+                      refused: "The Desk service didn’t accept the connection. Choose Connect to try again.")
     }
 
     private func connect(to path: String, form: String, port input: String, offline: String, refused: String) async {
@@ -299,9 +333,8 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             return
         }
         cookie = session.cookie
-        didPair = true
         do { try store?.save(session) } catch {
-            message = "Connected, but Desk couldn’t save this connection. You’ll need a new code after you quit."
+            message = "Connected, but Desk couldn’t save this connection. You’ll need to choose Connect again after you quit."
         }
     }
 
@@ -361,7 +394,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             inbox = try JSONDecoder().decode(Inbox.self, from: data).validated()
             statuses.update(inbox: inbox, at: started)
             pinsUnavailable = false
-            // Only an unchanged, uniquely writable row keeps the browser handoff.
+            // Only an unchanged, uniquely writable row keeps the note about its approval.
             if poll == nil || approvalItem.map({ inbox?.containsUniqueTarget($0) != true }) == true {
                 message = nil
             }
@@ -370,7 +403,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             pinsUnavailable = true
             if approvalItem != nil { message = nil }
             if poll != nil { return }
-            message = "Check that Answer Desk is running on port \(port), then choose Refresh."
+            message = "The Desk service isn’t answering. Choose Refresh. If that doesn’t help, run “synthetics desk setup” in Terminal."
         }
     }
 
@@ -386,11 +419,8 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     public private(set) var editor: Editor?
     public private(set) var result: Reply?
 
+    /// The approval that `message` is about, so the message goes when the request does.
     private var approvalItem: Item?
-    public var approvalURL: URL? {
-        guard let item = approvalItem else { return nil }
-        return URL(string: origin + "/q/\(item.home)/\(item.ref.id)")
-    }
     public struct Recovery {
         public let home, answer: String
         /// It was sent, but nobody knows whether it arrived.
@@ -681,6 +711,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             peopleReadID = nil
             chat = nil
             accepted.removeAll()
+            answers.removeAll()
             dots = ReplyDots()
             statuses.forgetPeople()
         }
@@ -734,6 +765,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         replies.removeAll()
         replyDrafts.removeAll()
         notices.removeAll()
+        answers.removeAll()
         fixing.removeAll()
         editor = nil
         result = nil
@@ -1148,7 +1180,8 @@ extension DeskSession {
 public struct CardReply {
     public enum State: Equatable { case sending, unconfirmed, failed(String) }
     let request = UUID()
-    let question: String
+    let written = Date()
+    let question, title: String
     public let text: String
     public let done: Bool
     public internal(set) var state = State.sending
@@ -1159,6 +1192,17 @@ public struct CardReply {
         case .unconfirmed: "Not sure this arrived. Trying again can’t send it twice."
         case .failed(let reason): reason
         }
+    }
+}
+
+extension ChatMessage {
+    init(_ reply: CardReply) {
+        let clock = ISO8601DateFormatter()
+        clock.formatOptions.insert(.withFractionalSeconds)
+        self.init(id: "answer-" + reply.request.uuidString, time: clock.string(from: reply.written),
+                  text: reply.text, channel: "Desk", direction: .human, kind: .message, receipt: .accepted,
+                  parent: nil, request_id: reply.request,
+                  answered: Answered(title: reply.title, done: reply.done))
     }
 }
 
@@ -1198,7 +1242,7 @@ extension DeskSession {
     public func sendReply(_ pin: QuestionPin, done: Bool) async {
         guard paired, canSendReply(pin, done: done) else { return }
         let text = replyDraft(for: pin).trimmingCharacters(in: .whitespacesAndNewlines)
-        replies[pin.id] = CardReply(question: pin.id.question, text: text, done: done)
+        replies[pin.id] = CardReply(question: pin.id.question, title: pin.item?.title ?? "", text: text, done: done)
         await deliverReply(pin)
     }
 
@@ -1224,6 +1268,7 @@ extension DeskSession {
         case .expired:
             expireAfterSideRequest()
         case .saved:
+            answers[pin.employee, default: []].append(ChatMessage(reply))
             pinBoard.accept(pin.id)
             replies[pin.id] = nil
             replyDrafts[pin.id] = nil
