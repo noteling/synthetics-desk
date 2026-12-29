@@ -144,6 +144,7 @@ private let cookie = "desk=" + String(repeating: "ab", count: 32)
     var saved: SavedSession?
     func load() throws -> SavedSession? { saved }
     func save(_ session: SavedSession) throws { saved = session }
+    func update(_ session: SavedSession) throws { if saved != nil { saved = session } }
     func remove() throws { saved = nil }
 }
 

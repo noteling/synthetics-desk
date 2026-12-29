@@ -384,6 +384,12 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         statuses.light(for: person, at: now)
     }
 
+    /// A fix went through: what was read before it no longer holds, and neither does a read still under way.
+    func statusChanged(for employee: String) {
+        statuses.fixed(employee, at: sidebarTime())
+        pinReadID = nil
+    }
+
     public func statusAge(at now: ContinuousClock.Instant = .now) -> String? { statuses.age(at: now) }
 
     private var pinReadID: UUID?
