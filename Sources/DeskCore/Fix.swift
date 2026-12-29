@@ -4,6 +4,14 @@ import Foundation
 public struct Fix: Decodable, Equatable, Identifiable {
     public let action, label, text: String
     public var id: String { action }
+    /// Shown while it runs. The service sends no such text, so an action this app doesn't know keeps its button's words.
+    public var doing: String {
+        switch action {
+        case "restart": "Restarting…"
+        case "raise_limit": "Raising today’s limit…"
+        default: label + "…"
+        }
+    }
 
     var usable: Bool {
         !label.isEmpty && !action.isEmpty && action.utf8.allSatisfy { (97...122).contains($0) || $0 == 95 }
@@ -34,6 +42,13 @@ public enum FixStep: Equatable {
 extension DeskSession {
     public func fixes(for employee: String) -> [Fix] {
         inbox?.team?.members?.first { $0.employee_id == employee }?.fixes?.rows ?? []
+    }
+
+    /// Someone who isn't running and gets no Restart: the service found nothing on this Mac that starts them.
+    public func startHint(for person: ChatEmployee) -> String? {
+        guard inbox?.team?.members?.first(where: { $0.employee_id == person.id })?.health == "down", fixes(for: person.id).isEmpty
+        else { return nil }
+        return "\(person.name) isn’t running, and Desk can’t start it. In Terminal, start it the way you did the first time, or ask whoever set it up."
     }
 
     public func fixStep(for employee: String) -> FixStep? { fixing[employee] }

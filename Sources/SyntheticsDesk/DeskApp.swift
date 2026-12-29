@@ -89,7 +89,7 @@ private struct DeskView: View {
                             Text(desk.unreachable
                                  ? "You’re still connected. Chat opens when the desk service answers; you don’t need to connect again."
                                  : "Choose Refresh to reload chat or Admin to check your inbox.")
-                        }
+                        }.fillsPage()
                     }
                 }.task(id: phase == .active && !desk.openingPeople) {
                     guard phase == .active, !desk.openingPeople else { return }
@@ -120,17 +120,9 @@ private struct DeskView: View {
             } else if Self.development && !desk.paired {
                 ContentUnavailableView("Choose who is connecting", systemImage: "hammer",
                                        description: Text("No code needed. Messages go only to Codex and Juniper as tests. Nothing you send here counts as an instruction or an approval."))
+                    .fillsPage()
             } else if let title = desk.placeholder {
-                ContentUnavailableView {
-                    Label(title, systemImage: desk.paired ? "tray" : "lock")
-                } description: {
-                    if desk.paired, let inbox = desk.inbox {
-                        Text(inbox.freshness())
-                        Text("Team summary unavailable")
-                    } else if !desk.paired && !desk.busy {
-                        Text("Choose Connect to chat with your employees on this Mac. Desk stays connected after you quit. First time here? In Terminal, run “synthetics desk setup” first.")
-                    }
-                }
+                Placeholder(desk: desk, title: title)
             } else if let inbox = desk.inbox {
                 InboxView(inbox: inbox, sample: nil, desk: desk)
             }
@@ -280,6 +272,30 @@ private struct DeskView: View {
             sampleError = nil
         } catch { sampleError = (error as? ChatError ?? .invalid).description }
     }
+}
+
+/// The first screen, and an inbox with nothing to show. On its own so that a test can measure it.
+struct Placeholder: View {
+    let desk: DeskSession
+    let title: String
+
+    var body: some View {
+        ContentUnavailableView {
+            Label(title, systemImage: desk.paired ? "tray" : "lock")
+        } description: {
+            if desk.paired, let inbox = desk.inbox {
+                Text(inbox.freshness())
+                Text("Team summary unavailable")
+            } else if !desk.paired && !desk.busy {
+                Text("Choose Connect to chat with your employees on this Mac. Desk stays connected after you quit. First time here? In Terminal, run “synthetics desk setup” first.")
+            }
+        }.fillsPage()
+    }
+}
+
+extension View {
+    /// All the room under the top bar. At its own height an empty page lets the bar sink to the middle of the window with it.
+    func fillsPage() -> some View { frame(maxWidth: .infinity, maxHeight: .infinity) }
 }
 
 /// Above the chat when it can't be read. On its own so that a test can show it without the whole app.

@@ -12,10 +12,10 @@ struct FixBar: View {
     }
 
     var body: some View {
-        let step = desk.fixStep(for: person.id), fixes = desk.fixes(for: person.id)
-        if step != nil || !fixes.isEmpty {
+        let step = desk.fixStep(for: person.id), fixes = desk.fixes(for: person.id), hint = desk.startHint(for: person)
+        if step != nil || !fixes.isEmpty || hint != nil {
             HStack(spacing: 8) {
-                content(step, fixes)
+                content(step, fixes, hint)
                 Spacer(minLength: 0)
             }
             .font(.system(size: 13)).controlSize(.small)
@@ -28,7 +28,7 @@ struct FixBar: View {
         }
     }
 
-    @ViewBuilder private func content(_ step: FixStep?, _ fixes: [Fix]) -> some View {
+    @ViewBuilder private func content(_ step: FixStep?, _ fixes: [Fix], _ hint: String?) -> some View {
         switch step {
         case .said(let text)?:
             Text(text).fixedSize(horizontal: false, vertical: true)
@@ -37,8 +37,9 @@ struct FixBar: View {
             Button("Try again") { desk.startFix(for: person.id) }
         case .asking?, .ready?, .running?:
             ProgressView()
-            if case .running(let fix, _)? = step { Text(fix.label + "…") }
+            if case .running(let fix, _)? = step { Text(fix.doing) }
         case nil:
+            if let hint { Text(hint).fixedSize(horizontal: false, vertical: true) }
             ForEach(fixes) { fix in
                 Text(fix.text)
                 Button(fix.label) { Task { await desk.askFix(fix, for: person.id) } }

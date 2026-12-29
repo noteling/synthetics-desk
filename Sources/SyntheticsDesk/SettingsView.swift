@@ -87,7 +87,7 @@ struct SettingsView: View {
             } description: {
                 if board.mustReload, let notice = board.notice { Text(notice.text) }
                 Text(trouble)
-            } actions: { again }
+            } actions: { again }.fillsPage()
         } else {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         }
