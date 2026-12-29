@@ -49,7 +49,7 @@ private func people(_ reply: String?, name: String = "Ash") throws -> [ChatEmplo
         EmployeeDirectory(rows, query: "", more: false, unread: []).rows.map(\.detail)
     }
     #expect(details(try people(nil)) == ["Can’t be reached", nil])
-    #expect(details(try people(nil, name: "Lee")) == ["one · Can’t be reached", "two"])
+    #expect(details(try people(nil, name: "Lee")) == ["Can’t be reached · one", "two"])
     #expect(details(try people("old")) == [nil, nil])
 }
 

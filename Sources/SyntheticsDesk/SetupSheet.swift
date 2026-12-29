@@ -26,7 +26,7 @@ struct SetupSheet: View {
         case .owner?: "Who are you?"
         case .stopped?: "Setup stopped"
         case .waiting?: "Desk is set up"
-        case .plan(let plan, _)? where !plan.changes: "Desk is already set up"
+        case .plan(let plan, _)? where !plan.changes && !plan.signs_out: "Desk is already set up"
         default: "Set up Desk"
         }
     }
@@ -111,7 +111,8 @@ struct SetupPlanView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 if !plan.changes {
-                    Text("Nothing needs to change. If Desk can’t connect, restart its service. That doesn’t end your login.")
+                    Text(plan.signs_out ? "The settings are saved, but setup didn’t finish. Restart Desk’s service to finish it."
+                         : "Nothing needs to change. If Desk can’t connect, restart its service. That doesn’t end your login.")
                 }
                 if plan.first { list("Desk will be able to:", plan.can) } // What he agrees to, before any long list.
                 part("Owner", [plan.human])
@@ -134,7 +135,7 @@ struct SetupPlanView: View {
             Text("Off: approve in another app instead, or the request expires.")
                 .font(DeskStyle.small).foregroundStyle(DeskStyle.quiet).fixedSize(horizontal: false, vertical: true)
         }
-        if plan.changes {
+        if plan.changes || plan.signs_out {
             Text(ending).fixedSize(horizontal: false, vertical: true)
         }
     }

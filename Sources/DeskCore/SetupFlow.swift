@@ -27,6 +27,8 @@ import Observation
     private var choice = SetupCommand.Choice()
     /// An answer to an older question, or to a closed sheet, changes nothing.
     private var asked = UUID()
+    /// A setup that ends the login was started and didn't finish. The engine's next plan can't say so any more.
+    private var loginLost = false
 
     public convenience init(app: String) {
         self.init(folder: URL.applicationSupportDirectory.appending(path: app))
@@ -59,7 +61,7 @@ import Observation
         let found = await find()
         guard mine == asked else { return }
         switch found.count {
-        case 0: step = .stopped("Desk found no employees on this Mac. Create your first employee, then check again.")
+        case 0: step = .stopped("Desk found no employees it can use on this Mac. Create your first employee, then check again. If you already have some, ask whoever gave you Desk.")
         case 1: await choose(found[0])
         default: step = .which(found)
         }
@@ -90,6 +92,9 @@ import Observation
         step = nil
     }
 
+    /// Desk has a login that was made after all that.
+    public func connected() { loginLost = false }
+
     /// For the test that measures the sheet.
     func show(_ step: Step) { self.step = step }
 
@@ -105,7 +110,9 @@ import Observation
         let answer = await command(installed, choice).plan()
         guard mine == asked else { return }
         switch answer {
-        case .ok(let plan): step = .plan(plan, note: note)
+        case .ok(var plan):
+            if loginLost { plan.signs_out = true }
+            step = .plan(plan, note: note)
         case .refused(let refusal):
             if refusal.code == "several_owners", let owners = refusal.owners, !owners.isEmpty { step = .owner(owners) }
             else { step = .stopped(refusal.words) }
@@ -124,16 +131,19 @@ import Observation
         case .ok(let done):
             let late = done.employees.filter { !$0.started }.map(\.name)
             step = late.isEmpty ? nil : .waiting(late)
+            loginLost = false
             return plan
         case .refused(let refusal) where refusal.code == "plan_changed":
             step = nil
             await look(note: "Something changed, so nothing was done. This is the new plan.")
         case .refused(let refusal):
+            if refusal.unchanged != true, plan.signs_out { loginLost = true }
             step = .stopped(refusal.words + (refusal.unchanged == true ? " Nothing was changed."
                                                 : " Setup isn’t finished: check again to finish it."))
         case .notStarted:
             step = .stopped("Desk couldn’t start Synthetics on this Mac. Nothing was changed. Check again.")
         case .tooOld, .unknown: // It had the commands a moment ago, so nobody knows how far it got.
+            if plan.signs_out { loginLost = true }
             step = .stopped("Desk didn’t get an answer, so it doesn’t know whether setup finished. Check again to see what’s left to do.")
         }
         return nil

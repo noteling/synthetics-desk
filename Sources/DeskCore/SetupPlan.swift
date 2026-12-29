@@ -16,7 +16,9 @@ public struct SetupPlan: Decodable, Equatable, Sendable {
     public let employees: [Person]
     public let left_out: [LeftOut]
     public let no_longer: [String]
-    public let approvals, first, changes, signs_out: Bool
+    public let approvals, first, changes: Bool
+    /// Also set by Desk when an earlier try ended the login and didn't finish: see `SetupFlow.loginLost`.
+    public internal(set) var signs_out: Bool
     /// What the owner agrees to, in the same sentences Terminal shows.
     public let can: [String]
 }
