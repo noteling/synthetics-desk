@@ -437,7 +437,7 @@ import Testing
     server.status = 409
     server.body = Data(#"{"error":"approval_required"}"#.utf8)
     await desk.open(row)
-    #expect(desk.message == "This needs your approval, which Desk can’t give. Reply where the employee sent it to you, for example in Telegram.")
+    #expect(desk.message == "This needs your approval, which Desk can’t give yet. If this employee also messages you in another app, such as Telegram, reply there. Otherwise it won’t be done.")
     #expect(desk.editor == nil)
     desk.disconnect()
     #expect(desk.message != Reply.approvalRequired.description)
@@ -601,7 +601,7 @@ func approvalSnapshot(_ change: String) async throws {
     server.body = Data(#"{"error":"approval_required"}"#.utf8)
     await desk.open(row)
     await desk.pollPins()
-    #expect(desk.message?.contains("Reply where the employee sent it to you") == true)
+    #expect(desk.message?.contains("Otherwise it won’t be done") == true)
 
     switch change {
     case "readonly": try markReadOnly(server, incomplete: false)

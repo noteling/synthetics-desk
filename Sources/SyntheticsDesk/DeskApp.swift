@@ -493,7 +493,7 @@ struct QuestionText: View {
                 }
             }
             if !item.canAnswer {
-                Text(verbatim: "Reply in Chat with " + item.employee + ". This won’t close the question. Desk can’t give approvals: reply where they were sent to you, for example in Telegram.")
+                Text(verbatim: "Reply in Chat with " + item.employee + ". This won’t close the question. For an approval: Desk can’t give it yet. If this employee also messages you in another app, such as Telegram, reply there. Otherwise it won’t be done.")
                     .font(.callout)
             }
         }

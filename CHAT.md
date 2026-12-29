@@ -119,8 +119,9 @@ Review loads the full question and pauses navigation and chat submission
 until closed. Yes/No insert editable text, never approve or send. Only a
 tracked answer receipt removes the pin and confirms submission. A refused
 POST (409) refreshes the inbox and keeps text to copy; an uncertain result
-allows identical manual retry. For approvals reply where the
-employee sent the request, for example in Telegram. Ordinary messages never
+allows identical manual retry. Desk can't give approvals
+yet: reply in another app the employee uses with you, such as Telegram.
+Otherwise the action isn't done. Ordinary messages never
 answer questions. New employee messages observed on active timeline refresh
 get a quiet inline badge until reopening; not a global unread count.
 Alert actions are fixture-only in AnswerTests; no OS notifications.

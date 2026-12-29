@@ -385,7 +385,7 @@ private struct QuestionShelf: View {
                     CardAnswer(desk: desk, pin: pins[index], item: item).id(pins[index].id)
                 } else {
                     Text(item.needsApproval
-                         ? "This needs your approval, which Desk can’t give. Reply where \(person.name) sent it to you, for example in Telegram."
+                         ? Reply.approvalElsewhere
                          : "Reply in the message box below. This stays here until \(person.name) closes it.")
                         .font(DeskStyle.small).foregroundStyle(DeskStyle.quiet)
                 }
