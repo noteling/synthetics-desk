@@ -24,7 +24,6 @@ public struct EmployeeLight {
         case .free: "Free"
         case .needs: "Needs you"
         case .busy: reason == "Queued" ? "Hasn’t started on your message yet" : reason
-        case .off where reason == "Worker down": "Off · Not running"
         case .impaired where reason == "Routine quarantined": "Partly off · One of its routines stopped"
         case .off, .impaired: state.rawValue + " · " + reason
         case .checking: "Checking status…"
@@ -65,7 +64,7 @@ public struct SidebarLights {
         guard let row = members[person.id] else { return unknown }
 
         switch row.health {
-        case "down": return EmployeeLight(.off, "Worker down")
+        case "down": return EmployeeLight(.off, "Not running")
         case "retired": return EmployeeLight(.off, "Retired")
         case "paused": return EmployeeLight(.impaired, "Paused")
         case "limit": return EmployeeLight(.impaired, "Daily limit reached")
@@ -76,7 +75,7 @@ public struct SidebarLights {
         case nil:
             // Older engines can confirm individual faults, not overall health.
             switch (row.state, row.reason) {
-            case ("blocked", "Worker down"): return EmployeeLight(.off, "Worker down")
+            case ("blocked", "Worker down"): return EmployeeLight(.off, "Not running")
             case ("blocked", "Paused"): return EmployeeLight(.impaired, "Paused")
             case ("blocked", "Daily limit reached"): return EmployeeLight(.impaired, "Daily limit reached")
             default: break
@@ -105,6 +104,13 @@ struct StatusBoard {
     private var refused = false
     private var peopleRead, inboxRead: ContinuousClock.Instant?
     private var known = [String: (light: EmployeeLight, at: ContinuousClock.Instant)]()
+    /// When a fix went through for someone. A status read before that describes how they were.
+    private var fixed = [String: ContinuousClock.Instant]()
+
+    mutating func fixed(_ id: String, at now: ContinuousClock.Instant) {
+        fixed[id] = now
+        known[id] = nil
+    }
 
     mutating func update(people rows: [ChatEmployee], at read: ContinuousClock.Instant) {
         people = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -144,7 +150,12 @@ struct StatusBoard {
         known = known.filter { people[$0.key] != nil }
         for (id, person) in people {
             let light = lights.light(for: person, at: .now)
-            if light.state != .unavailable { known[id] = (light, read) }
+            // The person's own row comes with the inbox, so only that read says how the fix went.
+            if let change = fixed[id], inboxRead.map({ $0 < change }) ?? true { continue }
+            if light.state != .unavailable {
+                known[id] = (light, read)
+                fixed[id] = nil
+            }
         }
     }
 
@@ -152,6 +163,9 @@ struct StatusBoard {
         let missing = EmployeeLight(.unavailable, "")
         guard let read else { return refused ? missing : EmployeeLight(.checking, "") }
         let current = SidebarLights(inbox).light(for: person, at: .now)
+        if let change = fixed[person.id], current.state != .needs {
+            return now < change + Self.fresh ? EmployeeLight(.checking, "") : missing
+        }
         guard current.state == .unavailable else {
             return now < read + Self.fresh ? current : current.aged(Self.words(now - read))
         }

@@ -101,7 +101,11 @@ malformed snapshot clears the inbox.
 
 **Saved connection.** Desk keeps the session cookie and port in one item,
 “Synthetics Desk connection”, in your login Keychain, never in a file,
-preference, argument or log. macOS lets only this app's signing identity
+preference, argument or log. The same item holds the names and IDs of up to 100
+people, so the list shows at once when you reopen Desk. They can't be clicked until
+your desk confirms them, so someone removed while Desk was closed is shown by name
+until then. No messages, questions or status are saved. The names go when you
+disconnect, when the session ends, and when your desk refuses the people list. macOS lets only this app's signing identity
 read it without asking, and Desk never opens a password dialog for it.
 Builds signed by the same Developer ID team share the item, so an update
 stays connected. An ad-hoc build is its own identity: its next build can't

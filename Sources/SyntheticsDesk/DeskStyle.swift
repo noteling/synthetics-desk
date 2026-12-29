@@ -48,8 +48,12 @@ struct Avatar: View {
     var size: CGFloat = 36
 
     init(_ person: ChatEmployee, size: CGFloat = 36) {
-        name = person.name
-        color = DeskStyle.color(for: person.id)
+        self.init(id: person.id, name: person.name, size: size)
+    }
+
+    init(id: String, name: String, size: CGFloat) {
+        self.name = name
+        color = DeskStyle.color(for: id)
         self.size = size
     }
 

@@ -6,7 +6,7 @@ import Testing
     let now = Date(timeIntervalSince1970: 720)
     for (health, state, processing, question, expected) in [
         ("down", "working", "queued", "mine", "Needs you · Waiting on your answer"),
-        ("down", "working", "running", "ok", "Off · Worker down"),
+        ("down", "working", "running", "ok", "Off · Not running"),
         ("retired", "waiting", "", "ok", "Off · Retired"),
         ("paused", "working", "queued", "ok", "Partly off · Paused"),
         ("limit", "waiting", "", "ok", "Partly off · Daily limit reached"),

@@ -98,6 +98,7 @@ extension DeskSession {
             guard let reply = await sideRequest("/api/v1/fix/" + employee + "/" + fix.action, post: body) else { return }
             struct Receipt: Decodable { let receipt, text: String }
             if reply.status == 200, let receipt = try? JSONDecoder().decode(Receipt.self, from: reply.body) {
+                if receipt.receipt == "done" { statusChanged(for: employee) }
                 await finishFix(receipt.text, for: employee)
                 return
             }

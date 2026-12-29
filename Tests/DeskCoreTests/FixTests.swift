@@ -6,12 +6,24 @@ import Testing
     var fixes: String? = #"[{"action":"restart","label":"Restart","text":"Cedar isn’t running"}]"#
     var health = "down"
     var plan = (200, #"{"title":"Restart Cedar?","text":"It starts again.","confirm":"Restart","seen":"100","nonce":"n","token":"t"}"#)
+    /// Holds the next inbox read until the test lets it go.
+    var hold = false
+    var held: CheckedContinuation<Void, Never>?
+    private(set) var inboxReads = 0
     /// What each POST gets, or nil for a lost connection.
     var answers = [(Int, String)?]()
     var paths = [String](), posts = [[String: String]]()
     lazy var desk = DeskSession { [weak self] in
         guard let self else { throw CancellationError() }
-        return try self.handle($0)
+        let reply = try self.handle($0)
+        if $0.url!.path == "/api/v1/inbox" {
+            self.inboxReads += 1
+            if self.hold {
+                self.hold = false
+                await withCheckedContinuation { self.held = $0 }
+            }
+        }
+        return reply
     }
 
     private func handle(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
@@ -159,4 +171,79 @@ func someoneDeskCantStartGetsAHint(health: String, button: Bool, hint: Bool) asy
     let text = service.desk.startHint(for: cedar)
     #expect((text != nil) == hint)
     if hint { #expect(text?.hasPrefix("Cedar isn’t running") == true && text?.contains("Terminal") == true) }
+}
+
+/// The band says "running again", so the header can't go on saying "Not running".
+@MainActor @Test func aFinishedFixDropsTheStatusFromBeforeIt() async throws {
+    let service = Fixing(), desk = service.desk
+    try await service.ask()
+    let cedar = try #require(desk.chat?.employees.rows.first)
+    #expect(desk.light(for: cedar).words == "Off · Not running")
+    let before = service.inboxReads
+    service.answers = [done]
+    service.health = "unknown" // just started: it hasn't published its status yet
+    service.hold = true
+    let click = desk.startFix(for: "cedar")
+    while service.held == nil { await Task.yield() }
+    #expect(desk.fixStep(for: "cedar") == .said("Cedar is running again."))
+    #expect(desk.light(for: cedar).state == .checking) // the new status is still on its way
+    #expect(desk.light(for: cedar, at: .now + .seconds(61)).state == .unavailable) // and may never come
+    service.held?.resume()
+    await click?.value
+    #expect(service.inboxReads == before + 1)
+    #expect(desk.light(for: cedar).state == .checking) // read, but it says nothing yet
+    #expect(desk.light(for: cedar, at: .now + .seconds(61)).state == .unavailable) // never the old "Not running"
+    service.health = "down" // it stopped again: a status from after the fix counts
+    await desk.pollPins()
+    #expect(desk.light(for: cedar).words == "Off · Not running")
+}
+
+/// A read that started before the fix describes how they were, even when it arrives after.
+@MainActor @Test func aReadFromBeforeTheFixDoesNotCount() async throws {
+    let service = Fixing(), desk = service.desk
+    try await service.ask()
+    let cedar = try #require(desk.chat?.employees.rows.first)
+    service.hold = true
+    let early = Task { await desk.pollPins() }
+    while service.held == nil { await Task.yield() }
+    service.health = "unknown"
+    service.answers = [done]
+    let reads = service.inboxReads
+    await desk.startFix(for: "cedar")?.value
+    #expect(service.inboxReads == reads + 1) // the fix doesn't wait for the next poll
+    service.held?.resume()
+    await early.value
+    #expect(desk.light(for: cedar).state == .checking)
+}
+
+/// The same for the owner's own Refresh, which the fix can't call off.
+@MainActor @Test func aRefreshFromBeforeTheFixDoesNotCount() async throws {
+    let service = Fixing(), desk = service.desk
+    try await service.ask()
+    let cedar = try #require(desk.chat?.employees.rows.first)
+    service.hold = true
+    let early = Task { await desk.refresh() }
+    while service.held == nil { await Task.yield() }
+    service.answers = [done]
+    await desk.startFix(for: "cedar")?.value
+    service.held?.resume()
+    await early.value
+    #expect(desk.light(for: cedar).state == .checking)
+    service.health = "unknown"
+    await desk.pollPins()
+    #expect(desk.light(for: cedar).state == .checking)
+}
+
+/// Told to start, but not running yet: "Not running" is still the truth.
+@MainActor @Test func anUnfinishedFixKeepsTheStatus() async throws {
+    let service = Fixing(), desk = service.desk
+    try await service.ask()
+    let cedar = try #require(desk.chat?.employees.rows.first)
+    service.answers = [(200, #"{"receipt":"unconfirmed","text":"Cedar was told to start but isn’t running yet."}"#)]
+    service.hold = true
+    let click = desk.startFix(for: "cedar")
+    while service.held == nil { await Task.yield() }
+    #expect(desk.light(for: cedar).words == "Off · Not running")
+    service.held?.resume()
+    await click?.value
 }

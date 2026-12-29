@@ -8,7 +8,7 @@ import Testing
         (.free, "Idle · Questions not shared", "Free"),
         (.busy, "Working for 3m", "Working for 3m"),
         (.busy, "Queued", "Hasn’t started on your message yet"),
-        (.off, "Worker down", "Off · Not running"),
+        (.off, "Not running", "Off · Not running"),
         (.off, "Retired", "Off · Retired"),
         (.impaired, "Daily limit reached", "Partly off · Daily limit reached"),
         (.needs, "Waiting on your answer", "Needs you")
