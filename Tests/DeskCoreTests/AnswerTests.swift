@@ -437,7 +437,7 @@ import Testing
     server.status = 409
     server.body = Data(#"{"error":"approval_required"}"#.utf8)
     await desk.open(row)
-    #expect(desk.message == "This needs your approval, which Desk can’t give yet. If this employee also messages you in another app, such as Telegram, reply there. Otherwise it won’t be done.")
+    #expect(desk.message == "This needs your approval, which Desk can’t give right now. The setup guide says how to turn approvals on. If this employee also messages you in another app, such as Telegram, reply there. Otherwise it won’t be done.")
     #expect(desk.editor == nil)
     desk.disconnect()
     #expect(desk.message != Reply.approvalRequired.description)

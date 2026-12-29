@@ -87,7 +87,7 @@ struct ChatBubble: View {
                 }
                 switch message.kind {
                 case .question: Button("Check Admin → Needs you") { admin() }
-                case .approval: Text(verbatim: Reply.approvalElsewhere).font(DeskStyle.small)
+                case .approval: Text("Asks for your approval. While it waits for you, it’s on the Needs you card above.").font(DeskStyle.small)
                 case .attachment, .message: EmptyView()
                 }
             }

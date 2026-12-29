@@ -383,6 +383,8 @@ private struct QuestionShelf: View {
                         .disabled(desk.busy || desk.recovery != nil)
                 } else if item.canReply {
                     CardAnswer(desk: desk, pin: pins[index], item: item).id(pins[index].id)
+                } else if item.canApprove, let request = item.request {
+                    CardApproval(desk: desk, pin: pins[index], request: request).id(pins[index].id)
                 } else {
                     Text(item.needsApproval
                          ? Reply.approvalElsewhere
@@ -402,7 +404,7 @@ private struct QuestionShelf: View {
 
     private func request(_ item: Item) -> some View {
         let body = VStack(alignment: .leading, spacing: 4) {
-            Text(verbatim: item.title).font(DeskStyle.title)
+            Text(verbatim: item.heading).font(DeskStyle.title)
             if let rest = item.details { Text(verbatim: rest).font(DeskStyle.text).lineSpacing(3) }
         }
         .textSelection(.enabled)
@@ -422,6 +424,39 @@ private struct QuestionShelf: View {
         Button { shown = pins[index].id } label: { Image(systemName: symbol) }
             .buttonStyle(.plain).disabled(!pins.indices.contains(index))
             .help(label).accessibilityLabel(label)
+    }
+}
+
+/// Approve or decline what an employee asks to do. Approving asks for Touch ID or the Mac password.
+struct CardApproval: View {
+    let desk: DeskSession
+    let pin: QuestionPin
+    let request: ApprovalRequest
+
+    var body: some View {
+        let step = desk.approvalStep(for: pin)
+        if case .failed(let reason)? = step { problem(reason) }
+        if step == .unconfirmed { problem("Not sure this arrived. Trying again can’t count twice.") }
+        HStack(spacing: 8) {
+            if step == .unconfirmed {
+                Button("Try again") { Task { await desk.retryDecision(pin) } }.buttonStyle(.borderedProminent)
+            } else {
+                Button("Approve") { Task { await desk.decide(pin, approve: true) } }
+                    .buttonStyle(.borderedProminent).disabled(!desk.canDecide(pin))
+                Button("Decline") { Task { await desk.decide(pin, approve: false) } }
+                    .buttonStyle(.bordered).disabled(!desk.canDecide(pin))
+            }
+            if step == .checking || step == .sending { ProgressView().controlSize(.small) }
+        }
+        Text("Approve asks for Touch ID or your Mac password, and allows this once."
+             + (MessageClock().asked(request.answer_by).map { " Open until \($0)." } ?? ""))
+            .font(DeskStyle.small).foregroundStyle(DeskStyle.quiet)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func problem(_ text: String) -> some View {
+        Label(text, systemImage: "exclamationmark.circle.fill")
+            .font(.system(size: 13, weight: .medium)).foregroundStyle(DeskStyle.bad)
     }
 }
 

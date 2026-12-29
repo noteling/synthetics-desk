@@ -138,7 +138,7 @@ In **Needs you**, Admin and Chat show the full wrapped question when the
 inbox supplies it. Older servers may send only a shortened title. For a
 read-only question, check the employee’s chat for the original message or
 ask them for the details. A chat reply doesn’t formally answer the question
-or remove its card. Desk never gives approvals.
+or remove its card.
 
 **Answering in Chat.** A question for you appears as a **Needs you** card at
 the top of that employee's chat. If there are several, the arrows on the card
@@ -154,6 +154,16 @@ offers **Try again**, which can't send it twice. If the request was already
 answered or withdrawn, Desk says so, and what you wrote isn't sent.
 A card without these buttons says where to reply instead.
 
+**Approving in Chat.** When an employee asks to do something that needs your
+yes, its card has **Approve** and **Decline**. Approve asks for Touch ID or your
+Mac password; that prompt names the employee and the action, and it is what you
+allow, once. If the request changed, expired or was answered in the meantime,
+nothing is approved and Desk says so. Without the buttons, approvals are turned
+off or your Synthetics is older: see
+[the setup guide](https://github.com/noteling/synthetic/blob/main/docs/desk-setup.md#approvals).
+Touch ID stops an employee that only controls the screen, not a program that
+runs under your own Mac account.
+
 **Reviewing a question.** Some engines offer a separate review step instead.
 When available, choose **Review question** to read the full current
 question in a separate sheet. Scroll the question without losing the answer
@@ -165,9 +175,8 @@ the question is closed: a read-only server can list a title without
 allowing access to its details. Refreshing after that refusal
 closes the editor; it does not confirm your answer.
 If that reload fails, refresh manually or connect again after expiry.
-Suggestions use the same review step before Yes/No. Desk can't give approvals
-yet: if the employee also messages you in another app, such as Telegram, reply
-there. Otherwise the action won't be done.
+Suggestions use the same review step before Yes/No. An approval is never given
+in this review step.
 Finish or close one question before opening another or refreshing. If a
 receipt is uncertain, **Retry identical answer** resends the original bytes
 only on request. Discarding the retry does not recall a sent answer.

@@ -86,7 +86,7 @@ struct SettingsView: View {
                 Label("Can’t show this file", systemImage: "doc")
             } description: {
                 if board.mustReload, let notice = board.notice { Text(notice.text) }
-                Text(trouble)
+                Text(trouble).textSelection(.enabled)
             } actions: { again }.fillsPage()
         } else {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)

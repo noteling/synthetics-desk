@@ -37,7 +37,8 @@ private struct DeskView: View {
     @State private var person = Development.Person.david
     @State private var desk = DeskView.development ? DeskSession()
         : DeskSession(store: KeychainStore(),
-                      connector: Connector(app: Bundle.main.bundleIdentifier ?? "org.noteling.SyntheticsDesk"))
+                      connector: Connector(app: Bundle.main.bundleIdentifier ?? "org.noteling.SyntheticsDesk"),
+                      ownerCheck: TouchID.check)
     @State private var sample: Sample?
     @State private var chat: Conversations?
     @State private var section = DeskSection.chat
@@ -502,7 +503,7 @@ struct QuestionText: View {
                 }
             }
             if !item.canAnswer {
-                Text(verbatim: "Reply in Chat with " + item.employee + ". This won’t close the question. For an approval: Desk can’t give it yet. If this employee also messages you in another app, such as Telegram, reply there. Otherwise it won’t be done.")
+                Text(verbatim: "Reply in Chat with " + item.employee + ". This won’t close the question. An approval is given on its card there.")
                     .font(.callout)
             }
         }
