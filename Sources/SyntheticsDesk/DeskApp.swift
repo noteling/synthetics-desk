@@ -89,7 +89,7 @@ private struct DeskView: View {
                             Text(desk.unreachable
                                  ? "You’re still connected. Chat opens when the desk service answers; you don’t need to connect again."
                                  : "Choose Refresh to reload chat or Admin to check your inbox.")
-                        }
+                        }.fillsPage()
                     }
                 }.task(id: phase == .active && !desk.openingPeople) {
                     guard phase == .active, !desk.openingPeople else { return }
@@ -120,17 +120,9 @@ private struct DeskView: View {
             } else if Self.development && !desk.paired {
                 ContentUnavailableView("Choose who is connecting", systemImage: "hammer",
                                        description: Text("No code needed. Messages go only to Codex and Juniper as tests. Nothing you send here counts as an instruction or an approval."))
+                    .fillsPage()
             } else if let title = desk.placeholder {
-                ContentUnavailableView {
-                    Label(title, systemImage: desk.paired ? "tray" : "lock")
-                } description: {
-                    if desk.paired, let inbox = desk.inbox {
-                        Text(inbox.freshness())
-                        Text("Team summary unavailable")
-                    } else if !desk.paired && !desk.busy {
-                        Text("Choose Connect to chat with your employees on this Mac. Desk stays connected after you quit. First time here? In Terminal, run “synthetics desk setup” first.")
-                    }
-                }
+                Placeholder(desk: desk, title: title)
             } else if let inbox = desk.inbox {
                 InboxView(inbox: inbox, sample: nil, desk: desk)
             }
@@ -248,17 +240,25 @@ private struct DeskView: View {
                     Task { await desk.openDevelopment(as: person) }
                 }.keyboardShortcut(.defaultAction).disabled(desk.busy)
             } else {
-                ConnectButtons(busy: desk.busy) {
-                    sampleError = nil
-                    sample = try? Sample.load()
-                    chat = try? Conversations(sample: ChatSample.load())
-                } connect: {
-                    section = .chat
-                    Task { await desk.connect() }
-                }
+                pairing.disabled(desk.busy)
+                if desk.busy { ProgressView().controlSize(.small) }
             }
         }
         .modifier(TopStrip()).frame(minHeight: 50)
+    }
+
+    @ViewBuilder private var pairing: some View {
+        Spacer()
+        Button("Try sample") {
+            sampleError = nil
+            sample = try? Sample.load()
+            chat = try? Conversations(sample: ChatSample.load())
+        }
+        Button("Connect") {
+            section = .chat
+            Task { await desk.connect() }
+        }
+        .keyboardShortcut(.defaultAction)
     }
 
     private func browseSample(_ action: ChatRead) {
@@ -274,22 +274,28 @@ private struct DeskView: View {
     }
 }
 
-/// The first thing a new person sees. On its own so that a test can measure it.
-struct ConnectButtons: View {
-    let busy: Bool
-    let trySample, connect: () -> Void
+/// The first screen, and an inbox with nothing to show. On its own so that a test can measure it.
+struct Placeholder: View {
+    let desk: DeskSession
+    let title: String
 
     var body: some View {
-        HStack {
-            // Outside `disabled`: a modified Spacer also grows downwards and pushed the buttons into the window.
-            Spacer()
-            Group {
-                Button("Try sample", action: trySample)
-                Button("Connect", action: connect).keyboardShortcut(.defaultAction)
-            }.disabled(busy)
-            if busy { ProgressView().controlSize(.small) }
-        }
+        ContentUnavailableView {
+            Label(title, systemImage: desk.paired ? "tray" : "lock")
+        } description: {
+            if desk.paired, let inbox = desk.inbox {
+                Text(inbox.freshness())
+                Text("Team summary unavailable")
+            } else if !desk.paired && !desk.busy {
+                Text("Choose Connect to chat with your employees on this Mac. Desk stays connected after you quit. First time here? In Terminal, run “synthetics desk setup” first.")
+            }
+        }.fillsPage()
     }
+}
+
+extension View {
+    /// All the room under the top bar. At its own height an empty page lets the bar sink to the middle of the window with it.
+    func fillsPage() -> some View { frame(maxWidth: .infinity, maxHeight: .infinity) }
 }
 
 /// Above the chat when it can't be read. On its own so that a test can show it without the whole app.
