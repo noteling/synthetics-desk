@@ -19,7 +19,7 @@ public struct EmployeeDirectory {
             guard term.isEmpty || person.name.range(of: term, options: options, locale: .current) != nil
             else { return nil }
             let key = person.name.folding(options: options, locale: .current)
-            let detail = [groups[key]?.count == 1 ? nil : person.id, person.unreachable ? "Can’t be reached" : nil]
+            let detail = [person.unreachable ? "Can’t be reached" : nil, groups[key]?.count == 1 ? nil : person.id]
                 .compactMap { $0 }.joined(separator: " · ")
             return Row(person: person, detail: detail.isEmpty ? nil : detail,
                        unread: unread.contains(person.id))

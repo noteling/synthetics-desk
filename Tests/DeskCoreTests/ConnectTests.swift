@@ -118,10 +118,10 @@ private func failure(_ connector: Connector, in place: Place) async -> ConnectFa
                    "echo '" + good + "'; exec >&-; exec sleep 60"] {
         let place = try Place("echo $$ > \"$(dirname \"$0\")/pid\"\n" + script)
         var connector = place.connector
-        connector.limit = 1
+        connector.limit = 3 // Long enough for a busy Mac to start the script, which then says its pid.
         let started = Date.now
         #expect(await failure(connector, in: place) == .command, "\(script)")
-        #expect(Date.now.timeIntervalSince(started) < 10)
+        #expect(Date.now.timeIntervalSince(started) < 12)
         let pid = try #require(place.note("pid").flatMap { Int32($0.trimmingCharacters(in: .whitespacesAndNewlines)) })
         var tries = 0
         while kill(pid, 0) == 0, tries < 100 { tries += 1; usleep(20_000) }

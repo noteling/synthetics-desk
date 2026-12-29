@@ -152,6 +152,7 @@ private struct DeskView: View {
         .sheet(isPresented: Binding(get: { setup?.step != nil }, set: { if !$0 { setup?.close() } })) {
             if let setup { SetupSheet(setup: setup, unsent: desk.unsentCount, apply: runSetup) }
         }
+        .onChange(of: desk.paired) { loginChanged() }
         .onChange(of: section) { _, selected in
             if selected == .admin, desk.paired, desk.inbox == nil {
                 Task { await desk.refresh() }
@@ -212,6 +213,9 @@ private struct DeskView: View {
             .help("Refresh, set up or disconnect").accessibilityLabel("More")
         }
     }
+
+    // Only here is it known that a login is new.
+    private func loginChanged() { if desk.paired { setup?.connected() } }
 
     /// The click on Set Up also connects: nobody has to choose Connect right after it.
     private func runSetup() {

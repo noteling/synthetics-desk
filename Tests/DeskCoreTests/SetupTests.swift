@@ -323,3 +323,84 @@ private func stopped(_ step: SetupFlow.Step?) -> String? {
     await desk.connect(afterSetup: true)
     #expect(desk.paired && count.asked == 2 && count.ended == 0)
 }
+
+/// Found by Vesper: after a try that ended the login and failed, the next plan has nothing left to change.
+@MainActor @Test func aLoginEndedByAFailedSetupIsNotCalledGood() async throws {
+    let ending = planned(["first": false, "signs_out": true]), after = planned(["first": false, "changes": false])
+    for (answer, status, lost) in [(refused("not_started", unchanged: false), 1, true), (refused("new_code"), 1, true),
+                                   ("", 0, true), (refused("busy", unchanged: true), 1, false)] {
+        let mac = try Mac()
+        try mac.agent("fern")
+        let flow = mac.flow()
+        try mac.answer(plan: ending, apply: answer, applyStatus: status)
+        await flow.open()
+        #expect(await flow.apply() == nil)
+        try mac.answer(plan: after)
+        flow.close()
+        await flow.open()
+        #expect(plan(in: flow.step)?.signs_out == lost, "\(answer)")
+        #expect(await flow.apply()?.signs_out == lost, "\(answer)")
+        await flow.open() // Finished now, so it's over.
+        #expect(plan(in: flow.step)?.signs_out == false)
+    }
+}
+
+@MainActor @Test func aFailedSetupThatKeptTheLoginOrANewLoginLeavesNothingBehind() async throws {
+    for (ends, connected) in [(false, false), (true, true)] {
+        let mac = try Mac()
+        try mac.agent("fern")
+        let flow = mac.flow()
+        try mac.answer(plan: planned(["first": false, "signs_out": ends]), apply: refused("not_started", unchanged: false), applyStatus: 1)
+        await flow.open()
+        #expect(await flow.apply() == nil)
+        if connected { flow.connected() }
+        try mac.answer(plan: planned(["first": false, "changes": false]))
+        await flow.open()
+        #expect(plan(in: flow.step)?.signs_out == false)
+    }
+}
+
+@MainActor @Test func theSheetCannotCloseWhileSetupRuns() async throws {
+    let mac = try Mac()
+    try mac.agent("fern")
+    try mac.script("[ \"$4\" = plan ] || sleep 1; if [ \"$4\" = plan ]; then printf '%s' '\(planned())'; else printf '%s' '\(finished)'; fi")
+    let flow = mac.flow()
+    await flow.open()
+    let running = Task { await flow.apply() }
+    while !flow.busy { await Task.yield() }
+    flow.close()
+    #expect(flow.busy)
+    #expect(await running.value != nil)
+}
+
+/// Connecting right after setup waits for a read under way; otherwise it would silently not connect.
+@MainActor @Test func connectingAfterSetupWaitsForARead() async throws {
+    final class State { var asked = 0; var hold: CheckedContinuation<Void, Never>?; var held = false }
+    let state = State()
+    let desk = DeskSession(fetch: { @MainActor in
+        state.asked += 1
+        return ConnectCode(code: "abcde-fghjk-mnpqr-stuvw", port: 9898)
+    }) { request in
+        let path = request.url!.path
+        if path == "/api/v1/inbox", !state.held {
+            state.held = true
+            await withCheckedContinuation { state.hold = $0 }
+        }
+        let body = path == "/pair" ? Data() : path == "/api/v1/inbox"
+            ? Data(#"{"needs_you":[],"worth_noticing":[],"blockers":[],"you_could":[]}"#.utf8)
+            : try ChatSample.load().read(path + (request.url!.query.map { "?" + $0 } ?? ""))
+        return (body, HTTPURLResponse(url: request.url!, statusCode: path == "/pair" ? 303 : 200, httpVersion: nil,
+            headerFields: ["Set-Cookie": "desk=" + String(repeating: "ab", count: 32)])!)
+    }
+    await desk.connect(afterSetup: false)
+    let reading = Task { await desk.refresh() }
+    while state.hold == nil { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(desk.busy)
+    let connecting = Task { await desk.connect(afterSetup: true) }
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(state.asked == 1)
+    state.hold?.resume()
+    await reading.value
+    await connecting.value
+    #expect(desk.paired && state.asked == 2)
+}
