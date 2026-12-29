@@ -404,7 +404,7 @@ private struct QuestionShelf: View {
 
     private func request(_ item: Item) -> some View {
         let body = VStack(alignment: .leading, spacing: 4) {
-            Text(verbatim: item.title).font(DeskStyle.title)
+            Text(verbatim: item.heading).font(DeskStyle.title)
             if let rest = item.details { Text(verbatim: rest).font(DeskStyle.text).lineSpacing(3) }
         }
         .textSelection(.enabled)

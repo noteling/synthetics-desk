@@ -38,7 +38,7 @@ import Testing
         if path == "/api/v1/inbox" {
             func row(_ id: String, _ ref: String) -> String {
                 """
-                {"id":"\(id)","employee":"Cedar","employee_id":"cedar","home":"cedar","title":"Cedar asks","body":"Cedar asks",
+                {"id":"\(id)","employee":"Cedar","employee_id":"cedar","home":"cedar","title":"Cedar asks to press…","body":"Cedar asks to press “Sign in”, once.\\nWhy: To read it",
                  "answer":false,"approval":true,"do":false\(self.request.map { ",\"request\":" + $0 } ?? ""),
                  "ref":{"kind":"question","id":"\(ref)"}}
                 """
@@ -82,6 +82,8 @@ private let expired = (409, #"{"error":"changed","message":"This request has exp
     let service = Approving(), desk = service.desk
     let pin = try await service.card()
     #expect(pin.item?.canApprove == true && pin.item?.canReply == false)
+    // The whole request, once.
+    #expect(pin.item?.heading == "Cedar asks to press “Sign in”, once." && pin.item?.details == "Why: To read it")
     service.answers = [approved]
     service.meanwhile = { #expect(service.posts.isEmpty && desk.approvalStep(for: pin) == .checking) }
     await desk.decide(pin, approve: true)
@@ -218,6 +220,7 @@ func withoutTheOwnerNothingIsSent(_ answer: OwnerCheck) async throws {
     service.request = nil // an older service, or approvals turned off
     let pin = try await service.card()
     #expect(pin.item?.needsApproval == true && pin.item?.canApprove == false)
+    #expect(pin.item?.heading == "Cedar asks to press…")
     await desk.decide(pin, approve: true)
     #expect(service.reads == 0 && service.prompts.isEmpty)
 }

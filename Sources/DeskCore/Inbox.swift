@@ -100,9 +100,16 @@ public struct Item: Decodable, Identifiable, Equatable {
     public private(set) var request: ApprovalRequest?
     public fileprivate(set) var readOnly = false
 
-    /// The request after its title. A shortened title is repeated in full.
+    /// The card's title. What an approval allows is never shortened.
+    public var heading: String {
+        guard canApprove, let first = body?.components(separatedBy: .newlines).first, !first.isEmpty else { return title }
+        return first
+    }
+
+    /// The request after its heading. A shortened title is repeated in full.
     public var details: String? {
         guard let body else { return nil }
+        let title = heading
         let lines = body.components(separatedBy: .newlines)
         let short = title.hasSuffix("…"), start = short ? String(title.dropLast()) : title
         let rest = lines.firstIndex { $0.contains(start) }
