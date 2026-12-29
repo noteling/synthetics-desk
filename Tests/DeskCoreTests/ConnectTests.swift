@@ -111,7 +111,7 @@ private func failure(_ connector: Connector) async -> ConnectFailure? {
 }
 
 @Test func aCommandThatHangsOrNeverStopsWritingIsEnded() async throws {
-    for script in ["exec sleep 60", "trap '' TERM; while :; do sleep 0.1; done", "exec yes",
+    for script in ["exec sleep 60", "trap '' TERM; n=0; while [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done", "exec yes",
                    "echo '" + good + "'; exec >&-; exec sleep 60"] {
         let place = try Place("echo $$ > \"$(dirname \"$0\")/pid\"\n" + script)
         var connector = place.connector
@@ -124,6 +124,14 @@ private func failure(_ connector: Connector) async -> ConnectFailure? {
         while kill(pid, 0) == 0, tries < 100 { tries += 1; usleep(20_000) }
         #expect(kill(pid, 0) != 0, "\(script)")
     }
+}
+
+@Test func aFloodIsCutOffLongBeforeTheTimeLimit() async throws {
+    var connector = try Place("exec yes").connector
+    connector.limit = 30
+    let started = Date.now
+    #expect(await failure(connector) == .command)
+    #expect(Date.now.timeIntervalSince(started) < 10)
 }
 
 private let cookie = "desk=" + String(repeating: "ab", count: 32)
