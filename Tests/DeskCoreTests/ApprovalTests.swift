@@ -58,6 +58,10 @@ import Testing
         }
         #expect(request.value(forHTTPHeaderField: "Origin") == "http://127.0.0.1:9898")
         posts.append(try JSONDecoder().decode([String: String].self, from: request.httpBody!))
+        guard !answers.isEmpty else {
+            Issue.record("sent something nobody expected")
+            throw URLError(.networkConnectionLost)
+        }
         guard let answer = answers.removeFirst() else { throw URLError(.networkConnectionLost) }
         if answer.0 == 200 { open = false }
         return reply(answer.0, answer.1)
@@ -160,6 +164,14 @@ func withoutTheOwnerNothingIsSent(_ answer: OwnerCheck) async throws {
     await desk.retryDecision(pin)
     #expect(Set(service.posts).count == 1 && service.posts.count == 4 && service.prompts.count == 1)
     #expect(desk.notice(for: "cedar")?.sent == true)
+}
+
+@MainActor @Test func lostAndThenRefusedStaysUnsure() async throws {
+    let service = Approving(), desk = service.desk
+    let pin = try await service.card()
+    service.answers = [nil, (403, "{}")]
+    await desk.decide(pin, approve: true)
+    #expect(desk.approvalStep(for: pin) == .unconfirmed) // the first try may have been stored
 }
 
 @MainActor @Test func aRefusalSaysNothingWasSent() async throws {
