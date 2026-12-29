@@ -34,11 +34,13 @@ struct DeskApp: App {
 private struct DeskView: View {
     // TEMPORARY, see Development. It never reads or saves the owner's connection.
     static let development = Development.isOn(CommandLine.arguments)
+    private static let app = Bundle.main.bundleIdentifier ?? "org.noteling.SyntheticsDesk"
     @State private var person = Development.Person.david
     @State private var desk = DeskView.development ? DeskSession()
         : DeskSession(store: KeychainStore(),
-                      connector: Connector(app: Bundle.main.bundleIdentifier ?? "org.noteling.SyntheticsDesk"),
+                      connector: Connector(app: DeskView.app),
                       ownerCheck: TouchID.check)
+    @State private var setup = DeskView.development ? nil : SetupFlow(app: DeskView.app)
     @State private var sample: Sample?
     @State private var chat: Conversations?
     @State private var section = DeskSection.chat
@@ -147,6 +149,9 @@ private struct DeskView: View {
                 .disabled(desk.busy)
                 .interactiveDismissDisabled()
         }
+        .sheet(isPresented: Binding(get: { setup?.step != nil }, set: { if !$0 { setup?.close() } })) {
+            if let setup { SetupSheet(setup: setup, unsent: desk.unsentCount, apply: runSetup) }
+        }
         .onChange(of: section) { _, selected in
             if selected == .admin, desk.paired, desk.inbox == nil {
                 Task { await desk.refresh() }
@@ -196,12 +201,24 @@ private struct DeskView: View {
                 Button("Refresh", action: reload).keyboardShortcut("r", modifiers: .command)
                     .disabled(desk.busy || desk.editor != nil)
                 Divider()
+                if let setup {
+                    Button("Set Up Again…") { Task { await setup.open() } }.disabled(desk.busy || desk.editor != nil)
+                }
                 Button("Disconnect…") { disconnecting = true }.disabled(desk.busy || desk.editor != nil)
             } label: {
                 Image(systemName: "ellipsis.circle").font(.system(size: 16))
             }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .help("Refresh or disconnect").accessibilityLabel("More")
+            .help("Refresh, set up or disconnect").accessibilityLabel("More")
+        }
+    }
+
+    /// The click on Set Up also connects: nobody has to choose Connect right after it.
+    private func runSetup() {
+        Task {
+            guard let plan = await setup?.apply() else { return }
+            if !desk.paired { section = .chat }
+            await desk.connect(afterSetup: plan.signs_out)
         }
     }
 
@@ -248,6 +265,9 @@ private struct DeskView: View {
             sample = try? Sample.load()
             chat = try? Conversations(sample: ChatSample.load())
         }
+        if let setup {
+            Button("Set Up…") { Task { await setup.open() } }
+        }
         Button("Connect") {
             section = .chat
             Task { await desk.connect() }
@@ -281,7 +301,7 @@ struct Placeholder: View {
                 Text(inbox.freshness())
                 Text("Team summary unavailable")
             } else if !desk.paired && !desk.busy {
-                Text("Choose Connect to chat with your employees on this Mac. Desk stays connected after you quit. First time here? In Terminal, run “synthetics desk setup” first.")
+                Text("Choose Connect to chat with your employees on this Mac. Desk stays connected after you quit. First time here? Choose Set Up.")
             }
         }.fillsPage()
     }

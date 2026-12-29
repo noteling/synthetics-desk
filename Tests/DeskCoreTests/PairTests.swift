@@ -130,7 +130,7 @@ private func response(_ request: URLRequest, _ status: Int, _ header: String = c
     #expect(!desk.paired && desk.inbox == nil && count == 0)
     await desk.pair("code")
     #expect(desk.placeholder == "Inbox unavailable")
-    #expect(desk.message == "The Desk service isn’t answering. Choose Refresh. If that doesn’t help, run “synthetics desk setup” in Terminal.")
+    #expect(desk.message == "The Desk service isn’t answering. Choose Refresh. If that doesn’t help, choose Set Up Again… in the ••• menu.")
     await desk.refresh()
     #expect(desk.placeholder == "You’re all caught up")
     #expect(desk.message == nil)
@@ -153,7 +153,7 @@ private func response(_ request: URLRequest, _ status: Int, _ header: String = c
     for port in ["1", "65535"] {
         await desk.pair("code", port: port)
         #expect(calls.last?.url?.absoluteString == "http://127.0.0.1:" + port + "/pair")
-        #expect(desk.message == "The Desk service isn’t answering. In Terminal, run “synthetics desk setup”, then choose Connect again.")
+        #expect(desk.message == "The Desk service isn’t answering. Choose Set Up to start it again.")
     }
 }
 

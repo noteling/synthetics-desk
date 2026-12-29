@@ -235,6 +235,6 @@ private actor Codes {
         }
         await desk.connect()
         #expect(!desk.paired && !desk.busy && desk.message == error.description)
-        #expect(desk.message?.contains("synthetics desk setup") == true)
+        #expect(desk.message?.contains("Choose Set Up") == true && desk.message?.contains("Terminal") == false)
     }
 }
