@@ -82,7 +82,7 @@ private func frames(_ count: Int) throws -> Data {
     for near in ["\u{61B}", "\u{200D}", "\u{2010}", "\u{2029}", "\u{202F}", "\u{2065}", "\u{206A}", "👩‍💻 مرحبا"] {
         #expect(check("x.md", Data("a\(near)b".utf8)) == "text/markdown")
     }
-    for head in ["%PDF-\n", "%PDF-17\n", "%PDF-1.\n", "%PDF-1.77\n", "%PDF-1.7x"] {
+    for head in ["%PDF-\n", "%PDF-17\n", "%PDF-1.\n", "%PDF-1.77\n", "%PDF-x.7\n", "%PDF-1x7\n", "%PDF-1.x\n", "%PDF-1.7x"] {
         #expect(check("x.pdf", Data((head + "%%EOF").utf8)) == generic, "\(head)")
     }
     for head in ["%PDF-1.7\r", "%PDF-2.0 ", "%PDF-1.4\n"] {
