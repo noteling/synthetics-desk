@@ -49,7 +49,7 @@ private func people(_ reply: String?, name: String = "Ash") throws -> [ChatEmplo
         EmployeeDirectory(rows, query: "", more: false, unread: []).rows.map(\.detail)
     }
     #expect(details(try people(nil)) == ["Can’t be reached", nil])
-    #expect(details(try people(nil, name: "Lee")) == ["Can’t be reached · one", "two"])
+    #expect(details(try people(nil, name: "Lee")) == ["Can’t be reached\none", "two"])
     #expect(details(try people("old")) == [nil, nil])
 }
 
@@ -63,4 +63,24 @@ private func people(_ reply: String?, name: String = "Ash") throws -> [ChatEmplo
         """.utf8)).validated()
         #expect(SidebarLights(inbox).light(for: try people(nil)[0], at: .now).label == expected)
     }
+}
+
+/// The list says "Can’t be reached" at once, so the last status must not go on saying "Free" beside it.
+@Test func theLastStatusIsNotKeptForSomeoneUnreachable() throws {
+    let start = ContinuousClock.now
+    let team = { (questions: String) in try JSONDecoder().decode(Inbox.self, from: Data("""
+        {"needs_you":[],"worth_noticing":[],"blockers":[],"you_could":[],"questions_incomplete":false,
+         "team":[{"employee_id":"one","employee":"Ash","state":"waiting","health":"up",
+         "questions_state":"\(questions)","needs_count":0}]}
+        """.utf8)).validated() }
+    var board = StatusBoard()
+    board.update(people: try people("old"), at: start)
+    board.update(inbox: try team("ok"), at: start)
+    #expect(board.light(for: try people("old")[0], at: start).words == "Free")
+    board.update(people: try people(nil), at: start + .seconds(5))
+    #expect(board.light(for: try people(nil)[0], at: start + .seconds(6)).state == .unavailable)
+    // One failed read of someone who can be reached still keeps it.
+    board.update(people: try people("old"), at: start + .seconds(7))
+    board.update(inbox: try team("unavailable"), at: start + .seconds(8))
+    #expect(board.light(for: try people("old")[0], at: start + .seconds(9)).words == "Free · Last update failed")
 }

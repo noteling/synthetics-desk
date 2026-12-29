@@ -171,8 +171,9 @@ struct StatusBoard {
         guard current.state == .unavailable else {
             return now < read + Self.fresh ? current : current.aged(Self.words(now - read))
         }
-        // This person's own read failed. Allow for one bad read, then say so.
-        guard let last = known[person.id], now < last.at + Self.fresh else { return missing }
+        // This person's own read failed. Allow for one bad read, then say so. Someone the list already calls
+        // "Can’t be reached" gets no old "Free" beside it.
+        guard !person.unreachable, let last = known[person.id], now < last.at + Self.fresh else { return missing }
         return last.light.aged("Last update failed")
     }
 
