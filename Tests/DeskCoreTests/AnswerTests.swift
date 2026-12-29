@@ -430,17 +430,17 @@ import Testing
     }
 }
 
-@MainActor @Test func approvalRoute() async throws {
+@MainActor @Test func approvalSaysWhereToReply() async throws {
     let server = try cardFixture([("south","ash")])
     let desk = await server.connect()
     let row = try #require(desk.inbox?.needs_you.first)
     server.status = 409
     server.body = Data(#"{"error":"approval_required"}"#.utf8)
     await desk.open(row)
-    #expect(desk.approvalURL?.absoluteString == "http://127.0.0.1:8766/q/south/" + row.ref.id)
+    #expect(desk.message == "This needs your approval, which Desk can’t give. Reply where the employee sent it to you, for example in Telegram.")
     #expect(desk.editor == nil)
     desk.disconnect()
-    #expect(desk.approvalURL == nil)
+    #expect(desk.message != Reply.approvalRequired.description)
 }
 
 @MainActor @Test func independentPinRead() async throws {
@@ -630,9 +630,9 @@ func approvalSnapshot(_ change: String) async throws {
     server.status = 409
     server.body = Data(#"{"error":"approval_required"}"#.utf8)
     await desk.open(row)
-    try #require(desk.approvalURL != nil && desk.message != nil)
+    #expect(desk.message == Reply.approvalRequired.description)
     try markReadOnly(server, incomplete: false)
     await desk.pollPins()
     #expect(desk.inbox?.needs_you.first?.readOnly == true)
-    #expect(desk.message == nil || desk.approvalURL == nil)
+    #expect(desk.message == nil)
 }
