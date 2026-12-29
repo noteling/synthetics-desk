@@ -31,7 +31,7 @@ response. Preserve explicitly linked direct replies across transports.
   or employee; channel labels this row's provenance. UTC ISO timestamps.
   parent is a visible same-thread row ID or null. kind: message, question,
   approval or attachment. Show placeholders for media, never raw paths.
-  Questions stay in the inbox flow; approvals are given where they were sent, never here.
+  Questions and approvals stay in the inbox flow, never in a message row.
   receipt: accepted (stored, not processed), pending, delivered (confirmed by
   route, not necessarily read), failed or unavailable. With no route, report
   unavailable, never delivered. Reading does not claim, ack or mark read.
@@ -119,17 +119,15 @@ Review loads the full question and pauses navigation and chat submission
 until closed. Yes/No insert editable text, never approve or send. Only a
 tracked answer receipt removes the pin and confirms submission. A refused
 POST (409) refreshes the inbox and keeps text to copy; an uncertain result
-allows identical manual retry. Desk can't give approvals
-yet: reply in another app the employee uses with you, such as Telegram.
-Otherwise the action isn't done. Ordinary messages never
-answer questions. New employee messages observed on active timeline refresh
+allows identical manual retry. Ordinary messages never
+answer questions or approve anything. New employee messages observed on active timeline refresh
 get a quiet inline badge until reopening; not a global unread count.
 Alert actions are fixture-only in AnswerTests; no OS notifications.
 
 ### Answer on the card
 
 Card flags from the inbox: `answer` (this may be answered here), `do` (offer
-Done as well) and `approval` (never answered here). A missing flag means no.
+Done as well) and `approval` (see below; never answered as text). A missing flag means no.
 GET /api/v1/chat/{employee}/answer for nonce and token, then POST exactly
 `{nonce, token, question, text, done, request_id}` to the same path. With `done`
 the text is an optional note. 200 `{question, receipt:"answered"}`: saved, and
@@ -148,6 +146,20 @@ then stays until Desk quits or the connection ends. Turning `owner_questions` of
 while Desk is open removes the service's rows but not the app's own copies: those
 stay until the connection ends or chat access is refused. An answer given
 elsewhere, such as Telegram, isn't shown.
+
+### Approve on the card
+
+An approval that can be decided here has `request`: `{id, action, answer_by}`.
+Without it, show that Desk can't give it. GET
+/api/v1/approval/{employee}/{question} right before each decision. If its
+`request` isn't the card's `request.id`, approve nothing and read the inbox
+again. To approve, ask the owner with Touch ID or the Mac password
+(LocalAuthentication, `deviceOwnerAuthentication`, a new check each time) and
+show `prompt` unchanged. Only a yes from the system sends anything. Decline asks
+for nothing. POST exactly `{nonce, token, request, decision}` to the same path.
+200 `{receipt, text}`: decided; show `text`. 409 with `message`: nothing was
+approved; show it. After a lost connection repeat the identical bytes, as for an
+answer. One prompt at a time.
 
 ## Activity and formatting
 

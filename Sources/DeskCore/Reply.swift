@@ -56,8 +56,8 @@ public enum Reply: Equatable {
 }
 
 extension Reply {
-    /// The one sentence for every approval Desk shows. The service never runs an unanswered approval.
-    public static let approvalElsewhere = "This needs your approval, which Desk can’t give yet. If this employee also messages you in another app, such as Telegram, reply there. Otherwise it won’t be done."
+    /// For an approval that has no buttons here. The service never runs an unanswered approval.
+    public static let approvalElsewhere = "This needs your approval, which Desk can’t give right now. The setup guide says how to turn approvals on. If this employee also messages you in another app, such as Telegram, reply there. Otherwise it won’t be done."
 
     public var description: String {
         switch self {

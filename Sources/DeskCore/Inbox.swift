@@ -92,10 +92,12 @@ public struct Item: Decodable, Identifiable, Equatable {
     // open an otherwise identical v2 card.
     private enum CodingKeys: String, CodingKey {
         case id, employee, home, title, employee_id, body, timestamp, ref, waiting_for, since, wake_at, on_whom
-        case answer, approval, toDo = "do"
+        case answer, approval, toDo = "do", request
     }
     // What this card may offer. Older services say nothing, which means none of it.
     private(set) var answer, approval, toDo: Bool?
+    /// Only on an approval that can be decided here.
+    public private(set) var request: ApprovalRequest?
     public fileprivate(set) var readOnly = false
 
     /// The request after its title. A shortened title is repeated in full.
@@ -128,7 +130,7 @@ public struct Sample: Decodable {
 extension Item {
     public var canAnswer: Bool { !readOnly && validQuestionTarget }
 
-    /// Answer on the card itself. The service checks again, and never lets Desk decide an approval.
+    /// Answer on the card itself. The service checks again. An approval has its own buttons (`canApprove`).
     public var canReply: Bool {
         readOnly && answer == true && approval != true && validQuestionTarget && employee_id.map(valid) == true
     }

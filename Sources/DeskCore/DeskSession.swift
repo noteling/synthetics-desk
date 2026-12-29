@@ -92,12 +92,14 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     public var unsentCount: Int { blocked.count + queued.count }
     private var drafts = [Destination: String]()
     var fixing = [String: FixStep]()
+    var approvals = [QuestionPin.ID: ApprovalState]()
+    let ownerCheck: @MainActor (String) async -> OwnerCheck
     @ObservationIgnored private var pulse = TypingPulse()
     @ObservationIgnored private var idle: Task<Void, Never>?
     @ObservationIgnored private var signal: Task<Void, Never>?
     private var burst = UUID()
     private var sideRequestExpired = false
-    private var pairing = UUID()
+    var pairing = UUID()
     private var dots = ReplyDots()
     public var unread: Set<String> { dots.unread }
 
@@ -198,7 +200,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     private var readID: UUID?
     public private(set) var chat: Conversations?
     public private(set) var chatError: ChatError?
-    private var pinBoard = PinBoard()
+    var pinBoard = PinBoard()
     private var replies = [QuestionPin.ID: CardReply]()
     private var replyDrafts = [QuestionPin.ID: (employee: String, text: String)]()
     private var notices = [String: CardNotice]()
@@ -244,20 +246,24 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     typealias Fetch = @Sendable () async throws -> ConnectCode
     private let fetch: Fetch?
 
-    public convenience init(store: (any SessionStore)? = nil, connector: Connector? = nil) {
+    /// Without an `ownerCheck` nothing can be approved.
+    public convenience init(store: (any SessionStore)? = nil, connector: Connector? = nil,
+                            ownerCheck: @escaping @MainActor (String) async -> OwnerCheck = { _ in .unavailable }) {
         var fetch: Fetch?
         if let connector { fetch = { try await connector.fetch() } }
-        self.init(store: store, fetch: fetch) { try await DeskTransport.send($0) }
+        self.init(store: store, fetch: fetch, ownerCheck: ownerCheck) { try await DeskTransport.send($0) }
     }
 
     private let sleepForIdle: @MainActor (Duration) async throws -> Void
 
     init(store: (any SessionStore)? = nil, fetch: Fetch? = nil,
+         ownerCheck: @escaping @MainActor (String) async -> OwnerCheck = { _ in .unavailable },
          sleepForIdle: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
          send: @escaping Send) {
         self.store = store
         self.fetch = fetch
         self.sleepForIdle = sleepForIdle
+        self.ownerCheck = ownerCheck
         self.send = send
     }
 
@@ -807,6 +813,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
         notices.removeAll()
         answers.removeAll()
         fixing.removeAll()
+        approvals.removeAll()
         editor = nil
         result = nil
         cookie = nil
@@ -1249,8 +1256,11 @@ extension ChatMessage {
 public struct CardNotice {
     let id = UUID()
     public let sent: Bool
+    /// The service's own words about an approval.
+    var words: String?
     public func text(_ name: String) -> String {
-        sent ? "Sent to " + name : "This request was already answered or withdrawn, so your answer wasn’t sent."
+        if let words { return words }
+        return sent ? "Sent to " + name : "This request was already answered or withdrawn, so your answer wasn’t sent."
     }
 }
 
@@ -1371,7 +1381,7 @@ extension DeskSession {
         return .saved
     }
 
-    private func show(_ notice: CardNotice, for employee: String, _ time: Duration) {
+    func show(_ notice: CardNotice, for employee: String, _ time: Duration) {
         notices[employee] = notice
         Task { [weak self] in
             try? await Task.sleep(for: time)
