@@ -60,9 +60,16 @@ struct ChatBrowser: View {
                         .padding(.horizontal, 16).padding(.bottom, 8)
                     }
                     box(person, maximum: maximum)
+                } else if let left = chat.left {
+                    ContentUnavailableView("\(left.name) isn’t in Desk any more", systemImage: "person.slash",
+                                           description: Text(chat.employees.rows.isEmpty
+                                               ? "People appear here once chat is turned on for them."
+                                               : "Choose someone else on the left."))
+                        .fillsPage()
                 } else {
                     ContentUnavailableView("Nobody to chat with yet", systemImage: "person.2",
                                            description: Text("People appear here once chat is turned on for them."))
+                        .fillsPage()
                 }
             }
         }

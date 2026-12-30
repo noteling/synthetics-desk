@@ -690,12 +690,13 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     private func readHistory(_ load: @MainActor (Conversations, Conversations.Read) async throws
                              -> Conversations.History?) async {
         guard let chat else { return }
-        let id = UUID()
+        let id = UUID(), asked = chat.employee?.id
         readID = id
         defer { if readID == id { readID = nil } }
         do {
             let page = try await load(chat, reader { self.readID == id })
-            guard readID == id else { return }
+            // The people list can find out first that they left.
+            guard readID == id, self.chat?.employee?.id == asked else { return }
             if let page { self.chat?.replace(history: page) }
             guard let updated = self.chat, let employee = updated.employee else { return }
             // A stale poll is not an echo. Keep accepted previews until
@@ -709,8 +710,33 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             chatError = nil
         } catch {
             guard readID == id else { return }
+            if case .missing? = error as? ChatError, self.chat != nil, self.chat?.employee?.id != asked { return }
+            if case .missing? = error as? ChatError, await openPersonLeft(id) { return }
+            guard readID == id else { return }
             readFailed(error)
         }
+    }
+
+    /// No such chat: whoever is open may have just left the list. Then only their chat closes, not everyone's.
+    /// False when the list still names them, so it is an error after all.
+    private func openPersonLeft(_ id: UUID) async -> Bool {
+        guard let chat, let open = chat.employee else { return false }
+        let started = sidebarTime()
+        do {
+            let page = try await chat.refreshedPeople(using: reader { self.readID == id })
+            // The usual list read runs beside this one and can have closed it already.
+            guard readID == id, self.chat?.employee?.id == open.id else { return true }
+            guard !page.rows.contains(where: { $0.id == open.id }) else { return false }
+            try self.chat?.replace(people: page)
+            stopTyping()
+            loaded(page, at: started)
+            chatError = nil
+            return true
+        } catch ChatError.expired {
+            if readID == id { readFailed(ChatError.expired) }
+            return true
+        } catch let error as ChatError where error != .unavailable { return false
+        } catch { return true } // No list right now, so nobody knows. The next poll asks again.
     }
 
     private var peopleReadID: UUID?
@@ -731,6 +757,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             let page = try await load(chat, reader { self.peopleReadID == id })
             guard peopleReadID == id else { return }
             try self.chat?.replace(people: page)
+            if self.chat?.employee == nil { stopTyping() }
             loaded(page, at: started)
         } catch {
             guard peopleReadID == id else { return }

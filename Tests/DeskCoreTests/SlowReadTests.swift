@@ -6,6 +6,7 @@ import Testing
 // David saw on 0.2.0 needs slow reads to show; a fast fixture hides them all.
 @MainActor private final class Office {
     static let people = ["ash", "birch", "cedar", "elm", "fern", "hazel", "ivy"]
+    var people = Office.people
     var requests = [String]()
     var held = [(path: String, resume: CheckedContinuation<Void, Never>)]()
     var hold: (String) -> Bool = { _ in false }
@@ -67,11 +68,11 @@ import Testing
             """
         }
         if path.hasSuffix("/employees") {
-            let rows = Self.people.map { #"{"id":"\#($0)","name":"\#($0.capitalized)","route":"configured","latest_reply_id":"\#(latest[$0] ?? "m-" + $0)"}"# }
+            let rows = self.people.map { #"{"id":"\#($0)","name":"\#($0.capitalized)","route":"configured","latest_reply_id":"\#(latest[$0] ?? "m-" + $0)"}"# }
             return #"{"path":"\#(path)","rows":[\#(rows.joined(separator: ","))]}"#
         }
         if path.hasSuffix("/inbox") {
-            let rows = Self.people.map { id -> String in
+            let rows = self.people.map { id -> String in
                 let row = team[id] ?? ("waiting", "up", "ok")
                 let needs = row.questions == "ok" ? #","needs_count":0"# : ""
                 return """
@@ -601,4 +602,130 @@ func editingTwoStoppedMessagesKeepsTheirOrder(written: String) async throws {
     #expect(sent.state == .unconfirmed && sent.canRetry && !desk.canEdit(sent))
     desk.editChat(sent.id)
     #expect(desk.stopped(for: "ash")?.id == sent.id && desk.draft(at: ash).isEmpty)
+}
+
+// MARK: people who come and go while Desk is open
+
+@MainActor @Test func someoneNewAppearsAndNothingElseMoves() async throws {
+    let office = Office()
+    await office.open()
+    await office.desk.chatRead(.employee("cedar"))
+    let target = try #require(office.desk.destination)
+    office.desk.edit("half a thought", at: target)
+    office.people.append("juno")
+    await office.desk.pollPeople()
+    #expect(office.desk.chat?.employees.rows.last?.name == "Juno")
+    #expect(office.desk.chat?.employee?.id == "cedar")
+    #expect(office.desk.chat?.timeline.map(\.id) == ["m-cedar"])
+    #expect(office.desk.destination == target)
+    #expect(office.desk.draft(at: target) == "half a thought")
+    #expect(office.desk.paired && office.desk.chatError == nil)
+    #expect(office.count("/pair") == 1)
+}
+
+// Either read can notice first: the people list, or the open chat with a 404.
+@MainActor @Test(arguments: [true, false])
+func whenTheOpenPersonLeavesOnlyTheirChatCloses(listFirst: Bool) async throws {
+    let office = Office()
+    await office.open()
+    await office.desk.chatRead(.employee("ash"))
+    let ash = try #require(office.desk.destination)
+    office.desk.edit("for ash", at: ash)
+    await office.desk.chatRead(.employee("cedar"))
+    office.people.removeAll { $0 == "cedar" }
+    office.status["cedar/timeline"] = 404
+    if listFirst { await office.desk.pollPeople() } else { await office.desk.pollChat() }
+    for _ in 0..<2 { // and it stays that way
+        let chat = try #require(office.desk.chat)
+        #expect(chat.left?.id == "cedar")
+        #expect(chat.employee == nil && chat.history == nil) // nobody else opens under his fingers
+        #expect(office.desk.destination == nil)
+        #expect(chat.employees.rows.count == 6)
+        #expect(office.desk.chatError == nil && office.desk.paired)
+        await office.desk.pollPeople()
+        await office.desk.pollChat()
+    }
+    await office.desk.chatRead(.employee("ash"))
+    #expect(office.desk.chat?.left == nil)
+    #expect(office.desk.chat?.timeline.map(\.id) == ["m-ash"])
+    #expect(office.desk.draft(at: ash) == "for ash")
+}
+
+// Both reads run side by side in the open app. The chat's answer comes after the list already closed it.
+@MainActor @Test(arguments: [404, 200])
+func aLateAnswerAboutSomeoneWhoLeftChangesNothing(status: Int) async throws {
+    let office = Office()
+    await office.open()
+    await office.desk.chatRead(.employee("cedar"))
+    office.status["cedar/timeline"] = status
+    office.hold = { $0.hasSuffix("cedar/timeline") }
+    let late = Task { await office.desk.pollChat() }
+    try await office.arrives("cedar/timeline")
+    office.people.removeAll { $0 == "cedar" }
+    await office.desk.pollPeople()
+    #expect(office.desk.chat?.left?.id == "cedar")
+    await office.release("cedar/timeline")
+    await late.value
+    #expect(office.desk.chat?.left?.id == "cedar")
+    #expect(office.desk.chat?.history == nil)
+    #expect(office.desk.chatError == nil)
+}
+
+// The open chat says 404, and while Desk reads the list to see why, the usual list read is faster. Or no list comes.
+@MainActor @Test(arguments: [true, false])
+func whileDeskChecksWhoLeft(theUsualReadIsFaster: Bool) async throws {
+    let office = Office()
+    await office.open()
+    await office.desk.chatRead(.employee("cedar"))
+    office.people.removeAll { $0 == "cedar" }
+    office.status["cedar/timeline"] = 404
+    office.hold = { $0.hasSuffix("/employees") }
+    let check = Task { await office.desk.pollChat() }
+    try await office.arrives("/employees")
+    if theUsualReadIsFaster {
+        office.hold = { _ in false }
+        await office.desk.pollPeople()
+        #expect(office.desk.chat?.left?.id == "cedar")
+    } else {
+        office.fail = ["/employees"]
+    }
+    await office.release("/employees")
+    await check.value
+    #expect(office.desk.chat != nil && office.desk.chatError == nil)
+    office.fail = []
+    office.hold = { _ in false }
+    await office.desk.pollChat()
+    #expect(office.desk.chat?.left?.id == "cedar" && office.desk.chatError == nil)
+}
+
+@MainActor @Test func aLoginThatEndsDuringThatCheckIsOver() async throws {
+    let office = Office()
+    await office.open()
+    office.status = ["ash/timeline": 404, "/employees": 401]
+    await office.desk.pollChat()
+    #expect(!office.desk.paired)
+    #expect(office.desk.message == ChatError.expired.description)
+}
+
+@MainActor @Test func someoneWhoIsBackOpensAgain() async throws {
+    let office = Office()
+    await office.open()
+    await office.desk.chatRead(.employee("cedar"))
+    office.people.removeAll { $0 == "cedar" }
+    await office.desk.pollPeople()
+    office.people = Office.people
+    await office.desk.pollPeople()
+    await office.desk.pollChat()
+    #expect(office.desk.chat?.employee?.id == "cedar")
+    #expect(office.desk.chat?.left == nil)
+    #expect(office.desk.chat?.timeline.map(\.id) == ["m-cedar"])
+}
+
+@MainActor @Test func aMissingChatOfSomeoneStillListedIsStillAnError() async throws {
+    let office = Office()
+    await office.open()
+    await office.desk.chatRead(.employee("cedar"))
+    office.status["cedar/timeline"] = 404
+    await office.desk.pollChat()
+    #expect(office.desk.chatError == .missing)
 }
