@@ -710,7 +710,8 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             chatError = nil
         } catch {
             guard readID == id else { return }
-            if case .missing? = error as? ChatError, self.chat != nil, self.chat?.employee?.id != asked { return }
+            // They left meanwhile, so what went wrong with their chat no longer matters. An ended login does.
+            if error as? ChatError != .expired, self.chat != nil, self.chat?.employee?.id != asked { return }
             if case .missing? = error as? ChatError, await openPersonLeft(id) { return }
             guard readID == id else { return }
             readFailed(error)
@@ -757,7 +758,10 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             let page = try await load(chat, reader { self.peopleReadID == id })
             guard peopleReadID == id else { return }
             try self.chat?.replace(people: page)
-            if self.chat?.employee == nil { stopTyping() }
+            if self.chat?.employee == nil {
+                stopTyping()
+                if chatError == .unavailable { chatError = nil } // It was about the chat that just closed.
+            }
             loaded(page, at: started)
         } catch {
             guard peopleReadID == id else { return }
