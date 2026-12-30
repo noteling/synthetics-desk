@@ -65,9 +65,11 @@ struct ChatBrowser: View {
                                            description: Text(chat.employees.rows.isEmpty
                                                ? "People appear here once chat is turned on for them."
                                                : "Choose someone else on the left."))
+                        .fillsPage()
                 } else {
                     ContentUnavailableView("Nobody to chat with yet", systemImage: "person.2",
                                            description: Text("People appear here once chat is turned on for them."))
+                        .fillsPage()
                 }
             }
         }
