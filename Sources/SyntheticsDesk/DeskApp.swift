@@ -299,7 +299,7 @@ struct Placeholder: View {
 
     var body: some View {
         ContentUnavailableView {
-            Label(title, systemImage: desk.paired ? "tray" : "lock")
+            PageTitle(title, systemImage: desk.paired ? "tray" : "lock")
         } description: {
             if desk.paired, let inbox = desk.inbox {
                 Text(inbox.freshness())
@@ -308,6 +308,21 @@ struct Placeholder: View {
                 Text("Choose Connect to chat with your employees on this Mac. Desk stays connected after you quit. First time here? Choose Set Up.")
             }
         }.fillsPage()
+    }
+}
+
+/// The title of an empty page, on as many lines as it needs. By itself macOS 14 keeps it to one and cuts off the rest.
+struct PageTitle: View {
+    let title, systemImage: String
+
+    init(_ title: String, systemImage: String) { (self.title, self.systemImage) = (title, systemImage) }
+
+    var body: some View {
+        Label {
+            Text(title).lineLimit(nil).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: systemImage)
+        }
     }
 }
 
