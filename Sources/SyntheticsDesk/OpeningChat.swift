@@ -12,8 +12,8 @@ struct OpeningChat: View {
                 Divider()
             }
             ContentUnavailableView {
-                Label(desk.unreachable ? "Waiting for your desk on this Mac…"
-                          : desk.chatError?.description ?? "Opening chat…", systemImage: "bubble.left")
+                PageTitle(desk.unreachable ? "Waiting for your desk on this Mac…"
+                              : desk.chatError?.description ?? "Opening chat…", systemImage: "bubble.left")
             } description: {
                 Text(desk.unreachable
                      ? "You’re still connected. Chat opens when the desk service answers; you don’t need to connect again."
