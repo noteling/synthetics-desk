@@ -651,6 +651,26 @@ func whenTheOpenPersonLeavesOnlyTheirChatCloses(listFirst: Bool) async throws {
     #expect(office.desk.draft(at: ash) == "for ash")
 }
 
+// Both reads run side by side in the open app. The chat's answer comes after the list already closed it.
+@MainActor @Test(arguments: [404, 200])
+func aLateAnswerAboutSomeoneWhoLeftChangesNothing(status: Int) async throws {
+    let office = Office()
+    await office.open()
+    await office.desk.chatRead(.employee("cedar"))
+    office.status["cedar/timeline"] = status
+    office.hold = { $0.hasSuffix("cedar/timeline") }
+    let late = Task { await office.desk.pollChat() }
+    try await office.arrives("cedar/timeline")
+    office.people.removeAll { $0 == "cedar" }
+    await office.desk.pollPeople()
+    #expect(office.desk.chat?.left?.id == "cedar")
+    await office.release("cedar/timeline")
+    await late.value
+    #expect(office.desk.chat?.left?.id == "cedar")
+    #expect(office.desk.chat?.history == nil)
+    #expect(office.desk.chatError == nil)
+}
+
 @MainActor @Test func someoneWhoIsBackOpensAgain() async throws {
     let office = Office()
     await office.open()

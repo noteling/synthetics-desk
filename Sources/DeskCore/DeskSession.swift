@@ -690,12 +690,13 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
     private func readHistory(_ load: @MainActor (Conversations, Conversations.Read) async throws
                              -> Conversations.History?) async {
         guard let chat else { return }
-        let id = UUID()
+        let id = UUID(), asked = chat.employee?.id
         readID = id
         defer { if readID == id { readID = nil } }
         do {
             let page = try await load(chat, reader { self.readID == id })
-            guard readID == id else { return }
+            // The people list can find out first that they left.
+            guard readID == id, self.chat?.employee?.id == asked else { return }
             if let page { self.chat?.replace(history: page) }
             guard let updated = self.chat, let employee = updated.employee else { return }
             // A stale poll is not an echo. Keep accepted previews until
@@ -709,6 +710,7 @@ final class DeskTransport: NSObject, URLSessionTaskDelegate {
             chatError = nil
         } catch {
             guard readID == id else { return }
+            if case .missing? = error as? ChatError, self.chat != nil, self.chat?.employee?.id != asked { return }
             if case .missing? = error as? ChatError, await openPersonLeft(id) { return }
             guard readID == id else { return }
             readFailed(error)
