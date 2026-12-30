@@ -671,6 +671,42 @@ func aLateAnswerAboutSomeoneWhoLeftChangesNothing(status: Int) async throws {
     #expect(office.desk.chatError == nil)
 }
 
+// The open chat says 404, and while Desk reads the list to see why, the usual list read is faster. Or no list comes.
+@MainActor @Test(arguments: [true, false])
+func whileDeskChecksWhoLeft(theUsualReadIsFaster: Bool) async throws {
+    let office = Office()
+    await office.open()
+    await office.desk.chatRead(.employee("cedar"))
+    office.people.removeAll { $0 == "cedar" }
+    office.status["cedar/timeline"] = 404
+    office.hold = { $0.hasSuffix("/employees") }
+    let check = Task { await office.desk.pollChat() }
+    try await office.arrives("/employees")
+    if theUsualReadIsFaster {
+        office.hold = { _ in false }
+        await office.desk.pollPeople()
+        #expect(office.desk.chat?.left?.id == "cedar")
+    } else {
+        office.fail = ["/employees"]
+    }
+    await office.release("/employees")
+    await check.value
+    #expect(office.desk.chat != nil && office.desk.chatError == nil)
+    office.fail = []
+    office.hold = { _ in false }
+    await office.desk.pollChat()
+    #expect(office.desk.chat?.left?.id == "cedar" && office.desk.chatError == nil)
+}
+
+@MainActor @Test func aLoginThatEndsDuringThatCheckIsOver() async throws {
+    let office = Office()
+    await office.open()
+    office.status = ["ash/timeline": 404, "/employees": 401]
+    await office.desk.pollChat()
+    #expect(!office.desk.paired)
+    #expect(office.desk.message == ChatError.expired.description)
+}
+
 @MainActor @Test func someoneWhoIsBackOpensAgain() async throws {
     let office = Office()
     await office.open()
