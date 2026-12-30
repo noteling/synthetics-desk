@@ -21,7 +21,13 @@ public struct Fix: Decodable, Equatable, Identifiable {
 /// A bad list hides the buttons, never the person's status.
 struct Fixes: Decodable {
     let rows: [Fix]
-    init(from decoder: Decoder) { rows = ((try? [Fix](from: decoder)) ?? []).filter(\.usable) }
+    /// False when something in it was left out: then a missing Restart means nothing.
+    let whole: Bool
+    init(from decoder: Decoder) {
+        let sent = try? [Fix](from: decoder)
+        rows = (sent ?? []).filter(\.usable)
+        whole = sent?.count == rows.count
+    }
 }
 
 /// What the service says one fix would do now. A click is held to exactly this.
@@ -44,11 +50,18 @@ extension DeskSession {
         inbox?.team?.members?.first { $0.employee_id == employee }?.fixes?.rows ?? []
     }
 
-    /// Someone who isn't running and gets no Restart: the service found nothing on this Mac that starts them.
-    public func startHint(for person: ChatEmployee) -> String? {
-        guard inbox?.team?.members?.first(where: { $0.employee_id == person.id })?.health == "down", fixes(for: person.id).isEmpty
-        else { return nil }
-        return "\(person.name) isn’t running, and Desk can’t start it. In Terminal, start it the way you did the first time, or ask whoever set it up."
+    /// What the owner can do when no button does it.
+    public func hint(for person: ChatEmployee) -> String? {
+        guard let row = inbox?.team?.members?.first(where: { $0.employee_id == person.id }) else { return nil }
+        switch row.health {
+        // No Restart: the service found nothing on this Mac that starts them. Other buttons don't start anyone.
+        case "down" where row.fixes?.whole != false && !fixes(for: person.id).contains { $0.action == "restart" }:
+            return "\(person.name) isn’t running, and Desk can’t start it. In Terminal, start it the way you did the first time, or ask whoever set it up."
+        // The service says "down", "limit" or "paused" first, so a message does wake this person.
+        case "quarantine" where !person.unreachable:
+            return "One of \(person.name)’s regular checks stopped. Send \(person.name) a message: that wakes them, and they can finish it."
+        default: return nil
+        }
     }
 
     public func fixStep(for employee: String) -> FixStep? { fixing[employee] }
