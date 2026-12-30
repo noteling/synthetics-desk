@@ -6,6 +6,9 @@ public struct Conversations {
     public var section: DeskSection = .chat
     public private(set) var employees: ChatPage<ChatEmployee>
     public private(set) var employee: ChatEmployee?
+    /// Whoever was open and isn't on the list any more. Nobody else opens by themselves: what he is typing would go
+    /// to the wrong person.
+    public private(set) var left: ChatEmployee?
     public private(set) var history: ChatPage<ChatMessage>?
     // Local to the open DM; not a server read receipt.
     public private(set) var replyBadges = Set<String>()
@@ -75,6 +78,7 @@ extension Conversations {
         guard let next = employees.rows.first(where: { $0.id == id }) else { throw ChatError.invalid }
         if let employee { visited[employee.id] = history }
         employee = next
+        left = nil
         replyBadges.removeAll()
         history = visited[id]
     }
@@ -92,9 +96,18 @@ extension Conversations {
     }
 
     mutating func replace(people page: People) throws {
-        if let employee {
-            guard let updated = page.rows.first(where: { $0.id == employee.id }) else { throw ChatError.restart }
-            self.employee = updated
+        if let open = employee ?? left {
+            if let updated = page.rows.first(where: { $0.id == open.id }) {
+                employee = updated
+                left = nil
+            } else if employee != nil {
+                // Someone new can also have moved them to a page that isn't loaded.
+                guard page.older == nil else { throw ChatError.restart }
+                left = open
+                employee = nil
+                history = nil
+                replyBadges.removeAll()
+            }
         } else {
             employee = page.rows.first
         }
