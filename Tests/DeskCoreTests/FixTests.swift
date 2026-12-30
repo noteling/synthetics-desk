@@ -5,6 +5,7 @@ import Testing
 @MainActor private final class Fixing {
     var fixes: String? = #"[{"action":"restart","label":"Restart","text":"Cedar isn’t running"}]"#
     var health = "down"
+    var unavailable = false
     var plan = (200, #"{"title":"Restart Cedar?","text":"It starts again.","confirm":"Restart","seen":"100","nonce":"n","token":"t"}"#)
     /// Holds the next inbox read until the test lets it go.
     var hold = false
@@ -34,7 +35,7 @@ import Testing
         }
         if path == "/pair" { return reply(303, "") }
         if path.hasSuffix("/employees") {
-            return reply(200, #"{"path":"\#(path)","rows":[{"id":"cedar","name":"Cedar","route":"configured"}]}"#)
+            return reply(200, #"{"path":"\#(path)","rows":[{"id":"cedar","name":"Cedar","route":"configured","unavailable":\#(unavailable)}]}"#)
         }
         if path.hasSuffix("/timeline") { return reply(200, #"{"path":"\#(path)","rows":[]}"#) }
         if path == "/api/v1/inbox" {
@@ -160,17 +161,47 @@ func noFixesStillShowsTheStatus(_ list: String?) async throws {
     #expect(doing("later", "Something new") == "Something new…")
 }
 
-/// No Restart to offer: say what the person can do instead. Never beside a button, never for someone who runs.
-@MainActor @Test(arguments: [("down", false, true), ("down", true, false), ("up", false, false), ("limit", false, false)])
-func someoneDeskCantStartGetsAHint(health: String, button: Bool, hint: Bool) async throws {
+private let restart = #"{"action":"restart","label":"Restart","text":"Cedar isn’t running"}"#
+private let connection = #"{"action":"start_adapter","label":"Start connection","text":"Cedar’s message connection isn’t running"}"#
+
+/// No Restart to offer: say what the person can do instead. Another button doesn't start anyone, and a list
+/// that can't be read may have held a Restart.
+@MainActor @Test(arguments: [
+    ("down", nil, true), ("down", "[]", true), ("down", "[\(connection)]", true),
+    ("down", "[\(restart)]", false), ("down", "[\(restart),\(connection)]", false),
+    ("down", "7", false), ("down", #"[{"action":"restart"}]"#, false),
+    ("down", #"[{"action":"restart","label":"","text":""}]"#, false),
+    ("up", nil, false), ("limit", nil, false), ("paused", nil, false),
+] as [(String, String?, Bool)])
+func someoneDeskCantStartGetsAHint(health: String, fixes: String?, hint: Bool) async throws {
     let service = Fixing()
     service.health = health
-    if !button { service.fixes = nil }
+    service.fixes = fixes
     await service.open()
     let cedar = try #require(service.desk.chat?.employees.rows.first)
-    let text = service.desk.startHint(for: cedar)
+    let text = service.desk.hint(for: cedar)
     #expect((text != nil) == hint)
     if hint { #expect(text?.hasPrefix("Cedar isn’t running") == true && text?.contains("Terminal") == true) }
+}
+
+/// A message starts the missed check, so the line says so. A stopped connection beside it changes nothing.
+@MainActor @Test(arguments: [nil, "[\(connection)]"])
+func aStoppedCheckSaysToSendAMessage(fixes: String?) async throws {
+    let service = Fixing()
+    service.health = "quarantine"
+    service.fixes = fixes
+    await service.open()
+    let cedar = try #require(service.desk.chat?.employees.rows.first)
+    #expect(service.desk.hint(for: cedar)
+        == "One of Cedar’s regular checks stopped. Send Cedar a message: that wakes them, and they can finish it.")
+}
+
+@MainActor @Test func nobodyIsToldToWriteToSomeoneWhoCantBeReached() async throws {
+    let service = Fixing()
+    service.health = "quarantine"
+    service.unavailable = true
+    await service.open()
+    #expect(service.desk.hint(for: try #require(service.desk.chat?.employees.rows.first)) == nil)
 }
 
 /// The band says "running again", so the header can't go on saying "Not running".

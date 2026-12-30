@@ -12,12 +12,12 @@ struct FixBar: View {
     }
 
     var body: some View {
-        let step = desk.fixStep(for: person.id), fixes = desk.fixes(for: person.id), hint = desk.startHint(for: person)
+        let step = desk.fixStep(for: person.id), fixes = desk.fixes(for: person.id), hint = desk.hint(for: person)
         if step != nil || !fixes.isEmpty || hint != nil {
-            HStack(spacing: 8) {
-                content(step, fixes, hint)
-                Spacer(minLength: 0)
+            VStack(alignment: .leading, spacing: 8) {
+                if let step { HStack(spacing: 8) { progress(step) } } else { offers(fixes, hint) }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .font(.system(size: 13)).controlSize(.small)
             .padding(.horizontal, 16).padding(.vertical, 8)
             .background(DeskStyle.amberBack)
@@ -28,21 +28,27 @@ struct FixBar: View {
         }
     }
 
-    @ViewBuilder private func content(_ step: FixStep?, _ fixes: [Fix], _ hint: String?) -> some View {
+    @ViewBuilder private func progress(_ step: FixStep) -> some View {
         switch step {
-        case .said(let text)?:
+        case .said(let text):
             Text(text).fixedSize(horizontal: false, vertical: true)
-        case .unconfirmed?:
+        case .unconfirmed:
             Text("Not sure this went through. Trying again can’t do it twice.")
+                .fixedSize(horizontal: false, vertical: true)
             Button("Try again") { desk.startFix(for: person.id) }
-        case .asking?, .ready?, .running?:
+        case .asking, .ready, .running:
             ProgressView()
-            if case .running(let fix, _)? = step { Text(fix.doing) }
-        case nil:
-            if let hint { Text(hint).fixedSize(horizontal: false, vertical: true) }
-            ForEach(fixes) { fix in
-                Text(fix.text)
-                Button(fix.label) { Task { await desk.askFix(fix, for: person.id) } }
+            if case .running(let fix, _) = step { Text(fix.doing) }
+        }
+    }
+
+    /// One line for each, so a second button can't squeeze the first one's words.
+    @ViewBuilder private func offers(_ fixes: [Fix], _ hint: String?) -> some View {
+        if let hint { Text(hint).fixedSize(horizontal: false, vertical: true) }
+        ForEach(fixes) { fix in
+            HStack(spacing: 8) {
+                Text(fix.text).fixedSize(horizontal: false, vertical: true)
+                Button(fix.label) { Task { await desk.askFix(fix, for: person.id) } }.fixedSize()
             }
         }
     }
