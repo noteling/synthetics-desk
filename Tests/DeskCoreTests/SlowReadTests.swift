@@ -672,6 +672,59 @@ func aLateAnswerAboutSomeoneWhoLeftChangesNothing(status: Int) async throws {
 }
 
 // The open chat says 404, and while Desk reads the list to see why, the usual list read is faster. Or no list comes.
+// 0 is a timeout. The answer comes after the list already said that they left.
+@MainActor @Test(arguments: [0, 503, 403, 409])
+func aLateErrorAboutSomeoneWhoLeftChangesNothing(status: Int) async throws {
+    let office = Office()
+    await office.open()
+    await office.desk.chatRead(.employee("cedar"))
+    if status == 0 { office.fail = ["cedar/timeline"] } else { office.status["cedar/timeline"] = status }
+    office.hold = { $0.hasSuffix("cedar/timeline") }
+    let poll = Task { await office.desk.pollChat() }
+    try await office.arrives("cedar/timeline")
+    office.people.removeAll { $0 == "cedar" }
+    await office.desk.pollPeople()
+    await office.release("cedar/timeline")
+    await poll.value
+    #expect(office.desk.chat?.left?.id == "cedar")
+    #expect(office.desk.chat?.employees.rows.count == 6)
+    #expect(office.desk.chatError == nil && office.desk.paired)
+    await office.desk.chatRead(.employee("ash"))
+    #expect(office.desk.chat?.timeline.map(\.id) == ["m-ash"] && office.desk.chatError == nil)
+}
+
+@MainActor @Test func aLoginThatEndsInALateAnswerIsOver() async throws {
+    let office = Office()
+    await office.open()
+    await office.desk.chatRead(.employee("cedar"))
+    office.status["cedar/timeline"] = 401
+    office.hold = { $0.hasSuffix("cedar/timeline") }
+    let poll = Task { await office.desk.pollChat() }
+    try await office.arrives("cedar/timeline")
+    office.people.removeAll { $0 == "cedar" }
+    await office.desk.pollPeople()
+    await office.release("cedar/timeline")
+    await poll.value
+    #expect(!office.desk.paired && office.desk.chat == nil)
+}
+
+@MainActor @Test(arguments: [0, 503])
+func tryingAgainEndsWhenTheOpenPersonLeaves(status: Int) async throws {
+    let office = Office()
+    await office.open()
+    await office.desk.chatRead(.employee("cedar"))
+    if status == 0 { office.fail = ["cedar/timeline"] } else { office.status["cedar/timeline"] = status }
+    await office.desk.pollChat()
+    await office.desk.pollPeople()
+    // Still listed: the note stays, because Desk really is trying again.
+    #expect(office.desk.chat?.employee?.id == "cedar" && office.desk.chatError == .unavailable)
+    office.people.removeAll { $0 == "cedar" }
+    await office.desk.pollPeople()
+    #expect(office.desk.chat?.left?.id == "cedar" && office.desk.chatError == nil)
+    await office.desk.pollChat()
+    #expect(office.desk.chatError == nil)
+}
+
 @MainActor @Test(arguments: [true, false])
 func whileDeskChecksWhoLeft(theUsualReadIsFaster: Bool) async throws {
     let office = Office()
