@@ -16,9 +16,11 @@ struct EmployeeSidebar: View {
     let navigate: (ChatRead) -> Void
 
     @State private var query = ""
+    @State private var chosen: String?
     @FocusState private var searching: Bool
 
     private func choose(_ id: String) {
+        if !query.isEmpty { chosen = id }
         query = ""
         searching = false
         if id != selected { navigate(.employee(id)) }
@@ -47,26 +49,38 @@ struct EmployeeSidebar: View {
             .background(DeskStyle.box, in: RoundedRectangle(cornerRadius: 8))
             .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(DeskStyle.line) }
             .padding(.horizontal, 12).padding(.top, 44).padding(.bottom, 4) // Below the window's buttons.
-            List(selection: Binding(get: { selected }, set: { if let id = $0 { choose(id) } })) {
-                ForEach(directory.rows) { row in
-                    person(row).tag(row.id).moveDisabled(!query.isEmpty)
+            ScrollViewReader { list in
+                List(selection: Binding(get: { selected }, set: { if let id = $0 { choose(id) } })) {
+                    ForEach(directory.rows) { row in
+                        person(row).tag(row.id).moveDisabled(!query.isEmpty)
+                    }
+                    .onMove { offsets, destination in
+                        preference.wrappedValue = order.moving(offsets, to: destination)
+                    }
+                    if let statusAge {
+                        Text(statusAge).font(DeskStyle.small).foregroundStyle(DeskStyle.quiet)
+                    }
+                    if directory.rows.isEmpty {
+                        Text(more ? "No matches loaded" : "No matches · Try a shorter name.")
+                            .foregroundStyle(DeskStyle.quiet)
+                    }
+                    if more {
+                        Button("Show more people") { navigate(.moreEmployees) }
+                    }
+                }.listStyle(.sidebar).scrollContentBackground(.hidden)
+                .onChange(of: people.map(\.id), initial: true) {
+                    if preference.wrappedValue != order.data { preference.wrappedValue = order.data }
                 }
-                .onMove { offsets, destination in
-                    preference.wrappedValue = order.moving(offsets, to: destination)
+                .onChange(of: query) {
+                    // Rows that come back push the list down, even past its end. So say where it should be, and again
+                    // once they are drawn: until then their heights are guesses.
+                    let id = query.isEmpty ? chosen ?? selected : nil
+                    if let id = id ?? directory.rows.first?.id {
+                        list.scrollTo(id, anchor: .center)
+                        Task { list.scrollTo(id, anchor: .center) }
+                    }
+                    chosen = nil
                 }
-                if let statusAge {
-                    Text(statusAge).font(DeskStyle.small).foregroundStyle(DeskStyle.quiet)
-                }
-                if directory.rows.isEmpty {
-                    Text(more ? "No matches loaded" : "No matches · Try a shorter name.")
-                        .foregroundStyle(DeskStyle.quiet)
-                }
-                if more {
-                    Button("Show more people") { navigate(.moreEmployees) }
-                }
-            }.listStyle(.sidebar).scrollContentBackground(.hidden)
-            .onChange(of: people.map(\.id), initial: true) {
-                if preference.wrappedValue != order.data { preference.wrappedValue = order.data }
             }
         }
         .frame(width: 220)
