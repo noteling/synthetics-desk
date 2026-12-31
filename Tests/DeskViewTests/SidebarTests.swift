@@ -38,16 +38,21 @@ import Testing
     let table = try #require(all(NSTableView.self, in: host).first), clip = try #require(table.enclosingScrollView?.contentView)
     try #require(table.numberOfRows == count && clip.bounds.minY == 0)
 
-    // The last one first: with 40 people they are far below the window. nil leaves the search with Escape.
-    for index in [count - 1, count / 2, nil, 2, 0] {
+    func find(_ index: Int, then key: Selector) async throws {
         let field = try #require(all(NSTextField.self, in: host).first { $0.isEditable })
         try #require(window.makeFirstResponder(field))
         let text = try #require(window.firstResponder as? NSTextView)
-        text.insertText("\(100 + (index ?? 1))", replacementRange: NSRange(location: NSNotFound, length: 0))
+        text.insertText("\(100 + index)", replacementRange: NSRange(location: NSNotFound, length: 0))
         try await settle { table.numberOfRows == 1 }
         try #require(table.numberOfRows == 1)
-        text.doCommand(by: index == nil ? #selector(NSResponder.cancelOperation) : #selector(NSResponder.insertNewline))
+        text.doCommand(by: key)
         try await settle()
+    }
+    let escape = #selector(NSResponder.cancelOperation)
+
+    // The last one first: with 40 people they are far below the window. nil leaves the search with Escape.
+    for index in [count - 1, count / 2, nil, 2, 0] {
+        try await find(index ?? 1, then: index == nil ? escape : #selector(NSResponder.insertNewline))
         let step = index.map { "chose \($0)" } ?? "Escape"
         #expect(table.numberOfRows == count)
         if let index { #expect(choice.id == people[index].id) }
@@ -55,4 +60,11 @@ import Testing
         #expect(clip.bounds.contains(table.rect(ofRow: selected)), "\(step): \(clip.bounds)")
         if count == 6 { #expect(clip.bounds.minY == 0, "\(step): everyone fits") }
     }
+
+    // The open chat can be with someone who isn't loaded yet.
+    choice.id = "employee-900"
+    try await settle()
+    try await find(1, then: escape)
+    #expect(table.numberOfRows == count)
+    #expect(clip.bounds.minY == 0, "Escape, the open chat isn't in the list")
 }

@@ -74,8 +74,9 @@ struct EmployeeSidebar: View {
                 .onChange(of: query) {
                     // Rows that come back push the list down, even past its end. So say where it should be, and again
                     // once they are drawn: until then their heights are guesses.
-                    let id = query.isEmpty ? chosen ?? selected : nil
-                    if let id = id ?? directory.rows.first?.id {
+                    let wanted = query.isEmpty ? chosen ?? selected : nil
+                    // The open chat can be with someone who isn't loaded, and scrolling to them would do nothing.
+                    if let id = (directory.rows.first { $0.id == wanted } ?? directory.rows.first)?.id {
                         list.scrollTo(id, anchor: .center)
                         Task { list.scrollTo(id, anchor: .center) }
                     }
